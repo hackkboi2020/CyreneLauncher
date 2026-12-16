@@ -82,6 +82,9 @@ class LauncherScreen {
     private boolean reveal = true;
     private long lastFrame;
     private float frameSeconds = 1f / 60;
+    /** Animation clocks. Only run() turns them on, so tests and screenshots draw settled frames. */
+    private boolean animated, intro;
+    private long introStart, pageStart;
     /** While rows of a scrolled list are drawn: the view their click regions are cut to. */
     private float[] hitClip;
     private String status = "";
@@ -190,6 +193,8 @@ class LauncherScreen {
         GL.createCapabilities();
         input.install(window);
         r.setUp();
+        animated = true;
+        intro = true;
         int[] w = new int[1], h = new int[1];
         try (GLFWGamepadState pad = GLFWGamepadState.calloc()) {
             while (!glfwWindowShouldClose(window)) {
@@ -727,6 +732,7 @@ class LauncherScreen {
     }
 
     private void go(Page next, int select) {
+        if (animated && next != page) pageStart = System.nanoTime();
         selections[page.ordinal()] = selected;
         page = next;
         selected = select < 0 ? selections[next.ordinal()] : select;
@@ -1862,8 +1868,15 @@ class LauncherScreen {
 
     // ------------------------------------------------------------------ drawing
 
+    /** The window background: a soft glow at the top settling into the base colour. */
+    private void drawBackdrop(float opacity) {
+        r.gradient(0, 0, r.width, r.height * 0.5f, Motion.alpha(BACKGROUND_TOP, opacity), Motion.alpha(BACKGROUND, opacity));
+        r.rect(0, r.height * 0.5f, r.width, r.height * 0.5f + 1, Motion.alpha(BACKGROUND, opacity));
+    }
+
     private void draw() {
         float s = r.s;
+        drawBackdrop(1f);
         drawHeader(s);
         switch (page) {
             case INSTANCES -> drawHome(s);
@@ -1876,6 +1889,13 @@ class LauncherScreen {
             case VERSIONS -> drawVersions(s);
         }
         r.unclip();
+        if (animated && pageStart != 0) {
+            // A new page fades in from the background instead of snapping into place.
+            float progress = (System.nanoTime() - pageStart) / 1e9f / 0.24f;
+            if (progress >= 1) pageStart = 0;
+            else r.rect(0, 132 * s, r.width, r.height - 218 * s,
+                    Motion.alpha(BACKGROUND, 0.92f * (1 - Motion.outCubic(progress))));
+        }
 
         if (removePending != null) drawRemoveDialog(s);
         if (instanceRemovePending != null) drawInstanceRemoveDialog(s);
@@ -1902,7 +1922,55 @@ class LauncherScreen {
         // Clicking the hint line while something can be cancelled cancels it.
         if (busy && (cancellable || instanceOperation != null))
             hit(120 * s, r.height - 70 * s, hintWidth, 54 * s, null, Input.Action.BACK);
+        drawIntro(s);
         reveal = false;
+    }
+
+    /**
+     * The start-up sequence (about two seconds): the icon eases in on a soft glow with the name below it, a
+     * line sweeps out, then the icon glides up into its place in the header while the backdrop dissolves.
+     */
+    private void drawIntro(float s) {
+        if (!animated || !intro) return;
+        long now = System.nanoTime();
+        if (introStart == 0) introStart = now;
+        float t = (now - introStart) / 1e9f;
+        if (t >= 2.1f) { intro = false; return; }
+        float w = r.width, h = r.height;
+        float flight = Motion.inOutCubic(Motion.phase(t, 1.25f, 0.8f));
+        float cover = 1 - Motion.smooth(Motion.phase(t, 1.3f, 0.7f));
+        float appear = Motion.outCubic(Motion.phase(t, 0f, 0.6f));
+        float leave = 1 - Motion.smooth(Motion.phase(t, 1.1f, 0.4f));
+        drawBackdrop(cover);
+
+        float size0 = 230 * s, cx0 = w / 2, cy0 = h / 2 - 60 * s;
+        float settle = 0.84f + 0.16f * Motion.outCubic(Motion.phase(t, 0.05f, 0.85f));
+        float size = Motion.lerp(size0 * settle, 78 * s, flight);
+        float cx = Motion.lerp(cx0, 60 * s + 39 * s, flight), cy = Motion.lerp(cy0, 26 * s + 39 * s, flight);
+        // A slowly breathing glow behind the icon.
+        float pulse = 1 + 0.05f * (float) Math.sin(t * 3.2);
+        for (int i = 5; i >= 1; i--) {
+            float radius = (size / 2 + i * 30 * s) * pulse;
+            r.disc(cx - radius, cy - radius, radius * 2, Motion.alpha(ACCENT, 0.05f * appear * (1 - flight)));
+        }
+        if (r.artwork() > 0) r.roundImage(r.artwork(), cx - size / 2, cy - size / 2, size, size,
+                Motion.lerp(46 * s, 16 * s, flight), BACKGROUND);
+        else r.roundRect(cx - size / 2, cy - size / 2, size, size, 24 * s, ACCENT);
+        // The icon fades in through a cover of the same colour as the backdrop.
+        if (appear < 1) r.rect(cx - size / 2 - 2, cy - size / 2 - 2, size + 4, size + 4,
+                Motion.alpha(BACKGROUND, (1 - appear) * cover));
+
+        float title = Motion.outCubic(Motion.phase(t, 0.4f, 0.7f)) * leave;
+        float sub = Motion.outCubic(Motion.phase(t, 0.6f, 0.7f)) * leave;
+        String name = "Cyrene Launcher", tagline = "Minecraft on PlayStation 4";
+        float nameScale = 5.4f * s, tagScale = 2.6f * s, baseY = cy0 + size0 / 2 + 46 * s;
+        r.text(name, (w - r.width(name, nameScale)) / 2, baseY + (1 - title) * 26 * s, nameScale, Motion.alpha(TEXT, title));
+        r.text(tagline, (w - r.width(tagline, tagScale)) / 2, baseY + 92 * s + (1 - sub) * 18 * s, tagScale,
+                Motion.alpha(DIM, sub));
+        float track = 440 * s, bar = track * Motion.outExpo(Motion.phase(t, 0.55f, 0.85f));
+        float lineY = baseY + 160 * s;
+        r.roundRect((w - track) / 2, lineY, track, 5 * s, 2.5f * s, Motion.alpha(PANEL_HI, sub));
+        if (bar > 0) r.roundRect((w - bar) / 2, lineY, Math.max(5 * s, bar), 5 * s, 2.5f * s, Motion.alpha(ACCENT_HI, leave));
     }
 
     /**
@@ -1985,7 +2053,7 @@ class LauncherScreen {
     /** The top bar: the application, the sections between L1 and R1, and who plays what. */
     private void drawHeader(float s) {
         r.rect(0, 0, r.width, 130 * s, BAR);
-        r.rect(0, 130 * s, r.width, 2 * s, LINE);
+        r.hgradient(0, 130 * s, r.width, 3 * s, ACCENT, LINE);
         float logo = 78 * s;
         if (r.artwork() > 0) {
             // The art with rounded corners inside a thin rounded rim, as the PS4 shows application icons.

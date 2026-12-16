@@ -383,6 +383,10 @@ final class MicrosoftAuthClient {
         }
         if (reply.status == 429 || reply.status >= 500) throw error(Category.RETRY_LATER, stage, reply.status,
                 stage + " is temporarily unavailable. Try again later.");
+        // Minecraft's login answers 403 when Microsoft has not approved the application ID for Minecraft services.
+        if (reply.status == 403 && "Minecraft login".equals(stage)) throw error(Category.REGISTRATION, stage, reply.status,
+                "Minecraft refused this app registration (HTTP 403). New Azure apps must be approved first: "
+                + "request it at aka.ms/AppRegInfo, then sign in again.");
         if (reply.status == 401 || reply.status == 403) throw error(Category.SIGN_IN_REQUIRED, stage, reply.status,
                 stage + " rejected this sign-in. Sign in again.");
         throw error(Category.PROTOCOL, stage, reply.status, stage + " could not complete (HTTP " + reply.status + ").");

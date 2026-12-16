@@ -106,12 +106,14 @@ class ModrinthClient {
         List<String> groups = new ArrayList<>();
         groups.add(any("project_type", List.of(type.api)));
         if (type == Type.MOD) {
-            groups.add(any("versions", List.of(gameVersion)));
+            // A blank or odd game version or an empty loader list would make an invalid facet (HTTP 400): leave it out.
+            groups.add(any("versions", List.of(gameVersion == null ? "" : gameVersion)));
             groups.add(any("categories", loaders));
         } else {
             groups.add(any("versions", supportedReleases()));
             groups.add(any("categories", List.of("fabric", "quilt", "forge", "neoforge")));
         }
+        groups.removeIf(java.util.Objects::isNull);
         String facets = "[" + String.join(",", groups) + "]";
         JsonObject result = get(API + "/search?limit=" + PAGE + "&offset=" + Math.max(0, offset) + "&index=" + sort.api
                 + "&query=" + encode(query) + "&facets=" + encode(facets)).getAsJsonObject();
@@ -127,10 +129,14 @@ class ModrinthClient {
         return new Results(hits, offset, total);
     }
 
+    /** One "any of these" facet group, or null when no value is usable (Modrinth rejects empty groups). */
     private static String any(String facet, List<String> values) {
         List<String> quoted = new ArrayList<>();
-        for (String v : values) quoted.add("\"" + facet + ":" + v.replace("\"", "") + "\"");
-        return "[" + String.join(",", quoted) + "]";
+        for (String v : values) {
+            String clean = v == null ? "" : v.strip();
+            if (clean.matches("[A-Za-z0-9._+\\-]{1,64}")) quoted.add("\"" + facet + ":" + clean + "\"");
+        }
+        return quoted.isEmpty() ? null : "[" + String.join(",", quoted) + "]";
     }
 
     /** The full project: its description (Markdown), gallery and facts. */
@@ -259,7 +265,10 @@ class ModrinthClient {
         connection.setReadTimeout(60_000);
         int code = connection.getResponseCode();
         if (code == 404) throw new NotFound(url);
-        if (code != 200) throw new IOException("HTTP " + code + " from " + url);
+        if (code != 200) {
+            String reason = apiReason(connection);
+            throw new IOException("HTTP " + code + (reason.isEmpty() ? "" : " (" + reason + ")") + " from " + url);
+        }
         try (InputStream in = connection.getInputStream()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[65536];
@@ -271,6 +280,18 @@ class ModrinthClient {
         } finally {
             connection.disconnect();
         }
+    }
+
+    /** What Modrinth says went wrong (its JSON "description"), so a rejected request explains itself. */
+    private static String apiReason(HttpURLConnection connection) {
+        try (InputStream in = connection.getErrorStream()) {
+            if (in == null) return "";
+            String body = new String(in.readNBytes(4096), StandardCharsets.UTF_8);
+            JsonObject object = JsonParser.parseString(body).getAsJsonObject();
+            for (String key : new String[]{"description", "error"})
+                if (object.has(key) && object.get(key).isJsonPrimitive()) return object.get(key).getAsString();
+        } catch (IOException | RuntimeException unreadable) { /* The status code alone then. */ }
+        return "";
     }
 
     private static String encode(String value) {

@@ -21,11 +21,12 @@ import static org.lwjgl.opengl.GL30C.*;
  * origin at the top left; {@link #s} scales a 1080-line layout to the framebuffer.
  */
 class Renderer {
-    /** AngelAuraMC's Amethyst palette: near-black surfaces, lighter bars, amethyst purple for what is chosen. */
-    static final int BACKGROUND = 0xff181818, PANEL = 0xff232323, PANEL_HI = 0xff303030, ACCENT = 0xff9649b8,
-            ACCENT_HI = 0xffb36ad6, ACCENT_DARK = 0xff6a2f85, GOOD = 0xff5fbf6a, BAR = 0xff222222, LINE = 0xff464646,
-            TEXT = 0xffffffff, DIM = 0xffb2b2b2, WARN = 0xffe0b050, ERROR = 0xffd9534f, DARK = 0xff101010,
-            WHITE = 0xffffffff, SHADE = 0xc0101010, CHIP = 0xff3a3a3a, BLUE = 0xff5b8fd6;
+    /** Midnight palette: deep navy surfaces, slightly lighter bars and panels, electric blue for what is chosen. */
+    static final int BACKGROUND = 0xff0a0e17, BACKGROUND_TOP = 0xff0f1626, PANEL = 0xff121a2a, PANEL_HI = 0xff1c2640,
+            ACCENT = 0xff2563eb, ACCENT_HI = 0xff4d8dff, ACCENT_DARK = 0xff1e3a8a, GOOD = 0xff4cc38a,
+            BAR = 0xff0d1321, LINE = 0xff26344f, TEXT = 0xffffffff, DIM = 0xff9aa7c0, WARN = 0xfff0b24a,
+            ERROR = 0xffef5b5b, DARK = 0xff070a12, WHITE = 0xffffffff, SHADE = 0xc0070a12, CHIP = 0xff26324d,
+            BLUE = 0xff5b8fd6;
     /** Cells of the generated icon atlas: a disc for rounded corners and the four face buttons. */
     private static final int DISC = 0, RING = 1, CROSS = 2, TRIANGLE = 3, SQUARE = 4, OUTLINE = 5, CUTOUT = 6, ICON_CELLS = 7,
             ICON_SIZE = 64;
@@ -120,6 +121,24 @@ class Renderer {
     void rect(float x, float y, float w, float h, int color) {
         bind(white);
         quad(x, y, w, h, 0, 0, 1, 1, color);
+    }
+
+    /** A vertical blend from {@code top} to {@code bottom}, drawn as thin strips (so it also works headless). */
+    void gradient(float x, float y, float w, float h, int top, int bottom) {
+        int strips = Math.max(1, Math.min(48, Math.round(h / 6)));
+        for (int i = 0; i < strips; i++) {
+            float y0 = y + h * i / strips, y1 = y + h * (i + 1) / strips;
+            rect(x, y0, w, Math.max(1, y1 - y0 + 0.5f), Motion.mix(top, bottom, (i + 0.5f) / strips));
+        }
+    }
+
+    /** A horizontal blend from {@code left} to {@code right}. */
+    void hgradient(float x, float y, float w, float h, int left, int right) {
+        int strips = 64;
+        for (int i = 0; i < strips; i++) {
+            float x0 = x + w * i / strips, x1 = x + w * (i + 1) / strips;
+            rect(x0, y, Math.max(1, x1 - x0 + 0.5f), h, Motion.mix(left, right, (i + 0.5f) / strips));
+        }
     }
 
     /** An uploaded image (see {@link #upload}) stretched over the rectangle; color tints it (white: as is). */
