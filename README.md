@@ -59,9 +59,9 @@ You use your own account; Cyrene does not supply a Minecraft account or license.
 
 ### Play without an internet connection
 
-After signing in with a Microsoft account that owns Minecraft: Java Edition, **Add offline account** appears in **Accounts**. Select it, enter a player name (1–16 letters, numbers, or underscores), and accept. The new profile is selected automatically. Choose an already installed instance and press **Play**.
+After signing in once with a Microsoft account that owns Minecraft: Java Edition, **Add offline account** appears in **Accounts**. Select it, enter a player name (1–16 letters, numbers, or underscores), and accept. The new profile is selected automatically. Choose an already installed instance and press **Play**.
 
-Keep at least one verified Microsoft account saved in the launcher. Signing out your last premium account removes offline profiles; sign in again to create them. Offline profiles have separate player identities, so worlds can give them different inventories and progress from your Microsoft profile.
+The launcher remembers that this one-time ownership check succeeded, so offline profiles, installs and launches keep working if the sign-in later expires or you sign out; offline profiles are removed only when you remove them. Offline profiles have separate player identities, so worlds can give them different inventories and progress from your Microsoft profile.
 
 Offline play supports installed games and single-player worlds. Downloads and first-time setup still need internet access. Servers that verify Minecraft accounts require you to select your Microsoft account instead. To switch profiles, select one in **Accounts**; to remove an offline profile, highlight it, press **Triangle**, and confirm.
 

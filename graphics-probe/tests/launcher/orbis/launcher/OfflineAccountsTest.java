@@ -4,13 +4,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** Offline sessions must never become an independent Minecraft ownership grant. */
+/** Offline profiles need a one-time Microsoft ownership verification, then persist until removed. */
 public final class OfflineAccountsTest {
     private OfflineAccountsTest() { }
 
     public static void main(String[] args) throws Exception {
         run(args.length == 0 ? Files.createTempDirectory("offline-accounts-") : Path.of(args[0]));
-        System.out.println("Premium-gated offline accounts passed");
+        System.out.println("Verified-owner offline accounts passed");
     }
 
     static void run(Path root) throws Exception {
@@ -40,17 +40,30 @@ public final class OfflineAccountsTest {
         check(new MicrosoftAuthClient(reopened, home).refresh(offline.id()).username().equals("LocalPlayer"),
                 "one remaining verified owner keeps offline sessions enabled");
         reopened.clearCredential("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-        check(!reopened.hasOwnedMinecraft(), "metadata without saved credentials cannot unlock offline play or installs");
-        rejected(() -> new MicrosoftAuthClient(reopened, home).refresh(offline.id()), "credential revocation blocks offline play");
-        rejected(() -> reopened.selectDefault(offline.id()), "cannot select offline after losing ownership");
-        rejected(() -> add(reopened, "Another"), "offline profiles do not unlock more offline accounts");
+        check(reopened.hasOwnedMinecraft(), "a one-time verified owner keeps offline play and installs after the token is lost");
+        check(new MicrosoftAuthClient(reopened, home).refresh(offline.id()).username().equals("LocalPlayer"),
+                "offline launch works after the Microsoft credential expires");
+        reopened.selectDefault(offline.id());
+        check(add(reopened, "Another").username().equals("Another"), "offline accounts can still be added after the token is lost");
         reopened.putMicrosoft("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "OtherOwner", "client", "refresh3");
         reopened.remove("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-        check(!reopened.hasOwnedMinecraft(), "last premium sign-out revokes ownership");
-        rejected(() -> new MicrosoftAuthClient(reopened, home).refresh(offline.id()), "last premium sign-out blocks offline launch");
+        check(reopened.hasOwnedMinecraft(), "last premium sign-out keeps the verified-owner marker");
+        check(new MicrosoftAuthClient(reopened, home).refresh(offline.id()).username().equals("LocalPlayer"),
+                "last premium sign-out does not block offline launch");
         AccountStore afterSignOut = new AccountStore(home, runner);
-        check(afterSignOut.defaultAccount() == null, "last sign-out leaves no usable selected account");
-        rejected(() -> add(afterSignOut, "NewPlayer"), "restart cannot restore offline eligibility");
+        check(afterSignOut.list().stream().filter(a -> a.kind().equals("offline")).count() == 2,
+                "offline profiles persist across restart after the last sign-out");
+        check(afterSignOut.defaultAccount() != null && afterSignOut.defaultAccount().id().equals(offline.id()),
+                "the selected offline profile stays selected");
+        check(add(afterSignOut, "NewPlayer").kind().equals("offline"), "restart keeps offline creation available");
+        afterSignOut.remove(offline.id());
+        check(afterSignOut.get(offline.id()) == null, "offline profiles are removed only manually");
+
+        // A launcher that never completed a Microsoft sign-in stays gated, even if metadata is edited by hand.
+        Path freshHome = root.resolve("never-verified");
+        AccountStore fresh = new AccountStore(freshHome, runner);
+        check(!fresh.hasOwnedMinecraft(), "no sign-in, no marker");
+        rejected(() -> add(fresh, "Nobody"), "fresh installation still needs the one-time verification");
 
         Path failureHome = root.resolve("storage-failure");
         AccountStore failing = new AccountStore(failureHome, runner);
@@ -62,13 +75,11 @@ public final class OfflineAccountsTest {
         Files.delete(metadata);
         Files.createDirectory(metadata); // Force metadata replacement to fail after credentials are deleted.
         rejected(() -> failing.remove("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), "sign-out reports storage failure");
-        rejected(() -> new MicrosoftAuthClient(failing, failureHome).refresh(failedOffline.id()),
-                "failed metadata save cannot restore offline eligibility");
         Files.delete(metadata);
         Files.write(metadata, previousMetadata);
         AccountStore recovered = new AccountStore(failureHome, runner);
-        rejected(() -> new MicrosoftAuthClient(recovered, failureHome).refresh(failedOffline.id()),
-                "restart after partial sign-out cannot restore offline eligibility");
+        check(new MicrosoftAuthClient(recovered, failureHome).refresh(failedOffline.id()).username().equals("LocalPlayer"),
+                "restart after a partial sign-out keeps the offline profile");
     }
 
     private static AccountStore.Account add(AccountStore store, String name) throws IOException {

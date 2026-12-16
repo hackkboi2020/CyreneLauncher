@@ -42,6 +42,8 @@ final class AccountStore {
     private final Path pending;
     private final List<Account> accounts = new ArrayList<>();
     private String defaultId = "";
+    /** Set once a Microsoft sign-in that confirmed Minecraft ownership was saved; survives token expiry and sign-out. */
+    private boolean ownershipVerified;
 
     AccountStore(Path home, Path runnerRoot) throws IOException {
         this.root = home.toAbsolutePath().normalize().resolve("accounts");
@@ -59,12 +61,20 @@ final class AccountStore {
     }
 
     synchronized List<Account> list() { return List.copyOf(accounts); }
-    /** Microsoft accounts are saved only after Minecraft ownership was confirmed (MicrosoftAuthClient). */
+    /**
+     * Microsoft accounts are saved only after Minecraft ownership was confirmed (MicrosoftAuthClient), and saving
+     * one records that confirmation locally. Offline play and installs then keep working when the sign-in later
+     * expires or is removed, so offline profiles are never wiped.
+     */
     synchronized boolean hasOwnedMinecraft() {
+        return ownershipVerified || hasLiveMicrosoftCredential();
+    }
+
+    private boolean hasLiveMicrosoftCredential() {
         for (Account account : accounts) {
             if (!"microsoft".equals(account.kind())) continue;
             try { credential(account.id()); return true; }
-            catch (IOException unavailable) { /* Expired or missing sign-in does not grant offline use. */ }
+            catch (IOException unavailable) { /* An unusable sign-in alone does not prove ownership. */ }
         }
         return false;
     }
@@ -110,7 +120,7 @@ final class AccountStore {
     }
 
     private void requireOwnedMinecraft() throws IOException {
-        if (!hasOwnedMinecraft()) throw new IOException("Offline accounts require a saved Microsoft account that owns Minecraft: Java Edition. Sign in again.");
+        if (!hasOwnedMinecraft()) throw new IOException("Offline accounts need a one-time sign-in with a Microsoft account that owns Minecraft: Java Edition.");
     }
 
     private static String offlineUuid(String name) throws IOException {
@@ -133,11 +143,14 @@ final class AccountStore {
         if (previous != null) accounts.remove(previous);
         accounts.add(account);
         String previousDefault = defaultId;
+        boolean previousVerified = ownershipVerified;
         if (get(defaultId) == null) defaultId = id;
+        ownershipVerified = true;
         byte[] newMetadata;
         try { newMetadata = metadataBytes(); }
         catch (IOException failure) {
             defaultId = previousDefault;
+            ownershipVerified = previousVerified;
             accounts.remove(account);
             if (previous != null) accounts.add(previous);
             throw failure;
@@ -146,6 +159,7 @@ final class AccountStore {
         try { writePending(id, oldCredential, newCredential, newMetadata); }
         catch (IOException failure) {
             defaultId = previousDefault;
+            ownershipVerified = previousVerified;
             accounts.remove(account);
             if (previous != null) accounts.add(previous);
             throw failure;
@@ -156,6 +170,7 @@ final class AccountStore {
         } catch (IOException failure) {
             if (!metadataMatches(newMetadata)) {
                 defaultId = previousDefault;
+                ownershipVerified = previousVerified;
                 accounts.remove(account);
                 if (previous != null) accounts.add(previous);
                 try { restoreCredentialIfCurrent(id, oldCredential, newCredential); }
@@ -210,7 +225,8 @@ final class AccountStore {
         Account old = get(id);
         if (old == null) throw new IOException("Unknown account");
         List<Account> previousAccounts = new ArrayList<>(accounts);
-        // Sign-out revokes local use first, even if metadata persistence subsequently fails.
+        // Sign-out revokes the Microsoft credential first, even if metadata persistence subsequently fails.
+        // Offline profiles stay until the user removes them; the verified-owner marker is kept.
         if ("microsoft".equals(old.kind())) clearCredential(id);
         accounts.remove(old);
         if (!hasOwnedMinecraft()) accounts.removeIf(account -> "offline".equals(account.kind()));
@@ -232,6 +248,7 @@ final class AccountStore {
                         StandardCharsets.UTF_8)).getAsJsonObject();
                 if (object.get("schema").getAsInt() != SCHEMA) throw new IOException("Unsupported account schema");
                 defaultId = object.get("defaultId").getAsString();
+                ownershipVerified = object.has("ownershipVerified") && object.get("ownershipVerified").getAsBoolean();
                 JsonArray entries = object.getAsJsonArray("accounts");
                 for (JsonElement element : entries) {
                     JsonObject entry = element.getAsJsonObject();
@@ -248,6 +265,8 @@ final class AccountStore {
                 }
                 if (accounts.stream().map(Account::id).distinct().count() != accounts.size())
                     throw new IOException("Invalid saved account list");
+                // Launcher data from before the marker existed: a working sign-in establishes it once.
+                if (!ownershipVerified && hasLiveMicrosoftCredential()) ownershipVerified = true;
                 if (!hasOwnedMinecraft()) accounts.removeIf(account -> "offline".equals(account.kind()));
                 if (get(defaultId) == null) defaultId = accounts.isEmpty() ? "" : accounts.get(0).id();
                 save();
@@ -265,6 +284,7 @@ final class AccountStore {
         JsonObject object = new JsonObject();
         object.addProperty("schema", SCHEMA);
         object.addProperty("defaultId", defaultId);
+        object.addProperty("ownershipVerified", ownershipVerified);
         JsonArray entries = new JsonArray();
         for (Account account : accounts) {
             JsonObject entry = new JsonObject();

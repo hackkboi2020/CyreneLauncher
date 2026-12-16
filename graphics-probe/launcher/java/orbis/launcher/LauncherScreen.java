@@ -1263,7 +1263,7 @@ class LauncherScreen {
                     try {
                         accounts().remove(id);
                         setStatus(offline ? "Removed offline account " + name + "."
-                                : "Signed out " + name + "." + (offlineAvailable() ? "" : " Offline accounts are removed until you sign in again."), GOOD);
+                                : "Signed out " + name + ". Your offline accounts are kept.", GOOD);
                     } catch (IOException failure) { setStatus("Cannot remove account: " + failure.getMessage(), ERROR); }
                     selected = Math.min(selected, items() - 1);
                 }
@@ -2495,7 +2495,7 @@ class LauncherScreen {
         r.text(r.fit((offline ? "Remove " : "Sign out ") + accountName(accountRemovePending) + "?", 1080 * s, 3.5f * s),
                 x + 35 * s, y + 35 * s, 3.5f * s, TEXT);
         r.text(offline ? "This offline profile is removed. Your worlds and instances are kept."
-                : "Signing out your last premium account also removes offline accounts.", x + 35 * s, y + 115 * s,
+                : "Your offline accounts are kept.", x + 35 * s, y + 115 * s,
                 2.5f * s, WARN);
         choice(x + 35 * s, y + 235 * s, "Cancel", offline ? "Remove" : "Sign out", removeConfirmed, ERROR,
                 () -> removeConfirmed = false, () -> removeConfirmed = true);
