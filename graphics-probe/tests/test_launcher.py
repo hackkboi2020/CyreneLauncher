@@ -28,6 +28,8 @@ def main():
                         '-d', tmp, *map(str, sources)], check=True)
         subprocess.run([str(JDK / 'java'), '-cp', f'{tmp}:{classpath}', 'orbis.launcher.LauncherLogicTest',
                         *sys.argv[1:]], check=True)
+        subprocess.run([str(JDK / 'java'), '-cp', f'{tmp}:{classpath}', 'orbis.launcher.FileBrowserTest',
+                        str(Path(tmp) / 'file-browser-test')], check=True)
 
 
 if __name__ == '__main__':

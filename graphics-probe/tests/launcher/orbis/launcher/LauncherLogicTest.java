@@ -44,11 +44,80 @@ public final class LauncherLogicTest {
         markdown();
         pictures();
         textEntry();
+        fileManager();
         OfflineAccountsTest.run(Files.createTempDirectory("offline-accounts-"));
         long seeds = args.length > 0 ? Long.parseLong(args[0]) : 8;
         int steps = args.length > 1 ? Integer.parseInt(args[1]) : 6000;
         for (long seed = 1; seed <= seeds; seed++) screen(seed, steps);
         System.out.println("launcher logic passed: text entry, " + seeds + " x " + steps + " random screen steps");
+    }
+
+    /** Files, the text editor and the appearance page, driven through the real screen. */
+    private static void fileManager() throws Exception {
+        Path root = Files.createTempDirectory("file-manager-");
+        Path runner = Files.createDirectories(root.resolve("runner"));
+        Path game = Files.createDirectories(root.resolve("game/mods"));
+        Path instance = game.getParent();
+        Files.writeString(runner.resolve("jvm-options.txt"), "-Xmx1024m\n", StandardCharsets.UTF_8);
+        Files.writeString(runner.resolve("runner.conf"), "java_home=" + root.resolve("jdk") + "\ndebug=false\n", StandardCharsets.UTF_8);
+        Path metadata = Files.writeString(root.resolve("version.json"),
+                "{\"id\": \"fabric-loader-0.14.9.5-1.18.2\", \"mainClass\": \"x.Y\"}");
+        Files.writeString(instance.resolve("options.txt"), "fov:70\n");
+        Files.write(instance.resolve("servers.dat"), new byte[]{1, 0, 2});
+        Files.createDirectories(instance.resolve("config"));
+        Files.writeString(instance.resolve("config/a.json"), "{}");
+        System.setProperty("orbis.launcher.home", root.resolve("home").toString());
+        System.setProperty("orbis.runner.root", runner.toString());
+        System.setProperty("orbis.launcher.gameMetadata", metadata.toString());
+        System.setProperty("user.dir", instance.toString());
+        LauncherConfig config = LauncherConfig.load();
+        Random random = new Random(3);
+        FakePacks packs = new FakePacks(random);
+        FakeModrinth modrinth = new FakeModrinth(random, packs);
+        TestScreen screen = new TestScreen(config, new HeadlessRenderer(), modrinth,
+                new FakeInstaller(modrinth, instance.resolve("mods"), random), random, packs);
+        Input.Action down = Input.Action.DOWN, confirm = Input.Action.CONFIRM, back = Input.Action.BACK;
+
+        // Instances: focus the menu and open Files (third entry), then walk to options.txt (config/, mods/, options.txt).
+        screen.apply("", List.of(Input.Action.FOCUS, down, down, confirm));
+        screen.apply("", List.of(down, down, confirm));
+        screen.apply("", List.of(confirm));
+        screen.apply("0", List.of(confirm));
+        screen.apply("", List.of(Input.Action.MENU));
+        check(Files.readString(instance.resolve("options.txt")).equals("fov:700\n"), "a line is edited and saved from the screen");
+
+        // Leaving with unsaved changes asks first, and discarding keeps the file as it was.
+        screen.apply("", List.of(confirm));
+        screen.apply("1", List.of(confirm));
+        screen.apply("", List.of(back));
+        screen.apply("", List.of(back));
+        check(Files.readString(instance.resolve("options.txt")).equals("fov:700\n"), "discarded edits never reach the file");
+
+        // Back in the list: servers.dat is binary and cannot be opened; a delete needs confirming.
+        screen.apply("", List.of(down, confirm));
+        check(Files.exists(instance.resolve("servers.dat")), "a binary file is not opened or changed");
+        // Opening a dialog ends the batch of buttons, so each step below is its own press.
+        screen.apply("", List.of(Input.Action.ALT2));
+        screen.apply("", List.of(back));
+        check(Files.exists(instance.resolve("servers.dat")), "cancelling a delete keeps the file");
+        screen.apply("", List.of(Input.Action.ALT2));
+        screen.apply("", List.of(confirm));
+        check(Files.exists(instance.resolve("servers.dat")), "the delete choice starts on Cancel");
+        screen.apply("", List.of(Input.Action.ALT2));
+        screen.apply("", List.of(Input.Action.RIGHT, confirm));
+        check(!Files.exists(instance.resolve("servers.dat")), "a confirmed delete removes the file");
+        check(Files.exists(instance.resolve("options.txt")), "other files stay");
+
+        // Folders are entered and left.
+        screen.apply("", List.of(Input.Action.UP, Input.Action.UP, Input.Action.UP, confirm, back));
+        screen.apply("", List.of(back));
+
+        // Appearance: the third section changes the theme and remembers it.
+        screen.apply("", List.of(Input.Action.NEXT_SECTION, Input.Action.NEXT_SECTION, Input.Action.RIGHT));
+        check(Appearance.theme == 1 && Renderer.ACCENT == Appearance.THEMES[1].accent(), "the theme changes the colours");
+        check(Files.isRegularFile(config.home.resolve("appearance.properties")), "the theme is saved");
+        screen.apply("", List.of(down, down, down, down, confirm));
+        check(Appearance.theme == 0, "reset restores the default theme");
     }
 
     // ------------------------------------------------------------------ versions
@@ -731,6 +800,8 @@ public final class LauncherLogicTest {
         @Override void begin(int w, int h) { width = w; height = h; s = h / 1080f; }
         @Override void end() {}
         @Override void rect(float x, float y, float w, float h, int color) {}
+        @Override void triangle(float x1, float y1, float x2, float y2, float x3, float y3, int color) {}
+        @Override void line(float x1, float y1, float x2, float y2, float thickness, int color) {}
         @Override void text(String text, float x, float y, float scale, int color) {}
         @Override void image(int texture, float x, float y, float w, float h, int color) {
             check(texture > 0, "draws only uploaded textures");
@@ -1089,7 +1160,7 @@ public final class LauncherLogicTest {
         Files.createDirectories(game.getParent().resolve("logs"));
         Files.writeString(game.getParent().resolve("logs/latest.log"), "Crash detail\n--accessToken ui-secret\n");
         screen.apply("", List.of(Input.Action.FOCUS));
-        for (int i = 0; i < 7; i++) screen.apply("", List.of(Input.Action.DOWN));
+        for (int i = 0; i < 8; i++) screen.apply("", List.of(Input.Action.DOWN));
         screen.apply("", List.of(Input.Action.CONFIRM));
         waitScreen(screen);
         check(screen.logUploads == 0, "opening preview does not upload logs");
@@ -1101,7 +1172,7 @@ public final class LauncherLogicTest {
         waitScreen(screen);
         check(screen.logUploads == 1, "explicit confirmation uploads one redacted report");
         screen.apply("", List.of(Input.Action.BACK));
-        for (int i = 0; i < 7; i++) screen.apply("", List.of(Input.Action.UP));
+        for (int i = 0; i < 8; i++) screen.apply("", List.of(Input.Action.UP));
         screen.apply("", List.of(Input.Action.FOCUS));
 
         // Play directly once: focus the actions, Play is the first.

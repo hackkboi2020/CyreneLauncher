@@ -63,6 +63,12 @@ After signing in once with a Microsoft account that owns Minecraft: Java Edition
 
 The launcher remembers that this one-time ownership check succeeded, so offline profiles, installs and launches keep working if the sign-in later expires or you sign out; offline profiles are removed only when you remove them. Offline profiles have separate player identities, so worlds can give them different inventories and progress from your Microsoft profile.
 
+### Files, editor and appearance
+
+**Files** (in the instance menu) browses the selected instance's folder: open folders with Cross, delete a file or folder with Triangle (after a confirmation), and open small text files (txt, json, toml, cfg, properties, yaml and similar) in the line editor. In the editor, Cross edits the selected line with the system keyboard, Square adds a line below, Triangle deletes the line and Start saves; line endings and the final newline are kept, and Circle asks before discarding unsaved changes. Nothing outside the instance folder can be listed or deleted, and links are never followed.
+
+**Appearance** (third section, L1/R1) offers six colour themes, the startup animation (Full, Short or Off), page transitions and the header logo's motion. Choices apply immediately and are saved in `appearance.properties` next to the launcher's other files. Any button skips the startup animation.
+
 Offline play supports installed games and single-player worlds. Downloads and first-time setup still need internet access. Servers that verify Minecraft accounts require you to select your Microsoft account instead. To switch profiles, select one in **Accounts**; to remove an offline profile, highlight it, press **Triangle**, and confirm.
 
 ## Create your first Minecraft instance

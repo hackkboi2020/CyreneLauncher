@@ -22,11 +22,13 @@ import static org.lwjgl.opengl.GL30C.*;
  */
 class Renderer {
     /** Midnight palette: deep navy surfaces, slightly lighter bars and panels, electric blue for what is chosen. */
-    static final int BACKGROUND = 0xff0a0e17, BACKGROUND_TOP = 0xff0f1626, PANEL = 0xff121a2a, PANEL_HI = 0xff1c2640,
-            ACCENT = 0xff2563eb, ACCENT_HI = 0xff4d8dff, ACCENT_DARK = 0xff1e3a8a, GOOD = 0xff4cc38a,
+    static final int BACKGROUND = 0xff0a0e17, PANEL = 0xff121a2a, PANEL_HI = 0xff1c2640, GOOD = 0xff4cc38a,
             BAR = 0xff0d1321, LINE = 0xff26344f, TEXT = 0xffffffff, DIM = 0xff9aa7c0, WARN = 0xfff0b24a,
             ERROR = 0xffef5b5b, DARK = 0xff070a12, WHITE = 0xffffffff, SHADE = 0xc0070a12, CHIP = 0xff26324d,
             BLUE = 0xff5b8fd6;
+    /** The theme colours (see {@link Appearance}); the player can change them. */
+    static int ACCENT = 0xff2563eb, ACCENT_HI = 0xff4d8dff, ACCENT_DARK = 0xff1e3a8a, BACKGROUND_TOP = 0xff0f1626,
+            SPARK = 0xff6fe3ff;
     /** Cells of the generated icon atlas: a disc for rounded corners and the four face buttons. */
     private static final int DISC = 0, RING = 1, CROSS = 2, TRIANGLE = 3, SQUARE = 4, OUTLINE = 5, CUTOUT = 6, ICON_CELLS = 7,
             ICON_SIZE = 64;
@@ -121,6 +123,27 @@ class Renderer {
     void rect(float x, float y, float w, float h, int color) {
         bind(white);
         quad(x, y, w, h, 0, 0, 1, 1, color);
+    }
+
+    /** A flat-coloured triangle in screen coordinates (the building block of the 3D logo). */
+    void triangle(float x1, float y1, float x2, float y2, float x3, float y3, int color) {
+        bind(white);
+        if (vertices.remaining() < 24) flush();
+        float red = ((color >> 16) & 255) / 255f, green = ((color >> 8) & 255) / 255f, blue = (color & 255) / 255f,
+                alpha = ((color >>> 24) & 255) / 255f;
+        float[][] corners = {{x1, y1}, {x2, y2}, {x3, y3}};
+        for (float[] p : corners)
+            vertices.put(p[0]).put(p[1]).put(0.5f).put(0.5f).put(red).put(green).put(blue).put(alpha);
+        vertexCount += 3;
+    }
+
+    /** A straight line of the given thickness. */
+    void line(float x1, float y1, float x2, float y2, float thickness, int color) {
+        float dx = x2 - x1, dy = y2 - y1, length = (float) Math.sqrt(dx * dx + dy * dy);
+        if (length < 0.01f) return;
+        float nx = -dy / length * thickness / 2, ny = dx / length * thickness / 2;
+        triangle(x1 + nx, y1 + ny, x2 + nx, y2 + ny, x2 - nx, y2 - ny, color);
+        triangle(x1 + nx, y1 + ny, x2 - nx, y2 - ny, x1 - nx, y1 - ny, color);
     }
 
     /** A vertical blend from {@code top} to {@code bottom}, drawn as thin strips (so it also works headless). */

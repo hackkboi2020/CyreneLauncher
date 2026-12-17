@@ -35,11 +35,11 @@ import static org.lwjgl.glfw.GLFW.*;
  * results are applied on this, the GL thread.
  */
 class LauncherScreen {
-    private enum Page { INSTANCES, MODS, ACCOUNTS, SETTINGS, BROWSE, PROJECT, VERSIONS, CREATE }
+    private enum Page { INSTANCES, MODS, ACCOUNTS, SETTINGS, BROWSE, PROJECT, VERSIONS, CREATE, FILES, EDIT, LOOK }
     private enum Tab { DESCRIPTION, GALLERY, VERSIONS }
     private enum Zone { ACTIONS, TABS, CONTENT }
     private enum Focus { LIST, DETAIL }
-    private enum Field { SEARCH, INSTANCE_NAME, JVM_ARGS, GAME_ARGS, OFFLINE_NAME }
+    private enum Field { SEARCH, INSTANCE_NAME, JVM_ARGS, GAME_ARGS, OFFLINE_NAME, FILE_LINE }
     private enum NameMode { CREATE, CLONE, RENAME }
 
     private final LauncherConfig config;
@@ -84,7 +84,8 @@ class LauncherScreen {
     private float frameSeconds = 1f / 60;
     /** Animation clocks. Only run() turns them on, so tests and screenshots draw settled frames. */
     private boolean animated, intro;
-    private long introStart, pageStart;
+    private long introStart, pageStart, clockStart;
+    private final Logo3D mark = new Logo3D(), introMark = new Logo3D();
     /** While rows of a scrolled list are drawn: the view their click regions are cut to. */
     private float[] hitClip;
     private String status = "";
@@ -145,6 +146,14 @@ class LauncherScreen {
     private boolean systemKeyboardOpen;
     private final SystemKeyboard systemKeyboard = new SystemKeyboard();
     private Path removePending;
+    /** The file manager and text editor: the browser, its rows, a pending delete, and the file being edited. */
+    private FileBrowser files;
+    private List<FileBrowser.Entry> fileRows = List.of();
+    private Path filePending;
+    private boolean fileConfirmed;
+    private TextFile text;
+    private Path textPath;
+    private boolean textDirty, discardArmed;
     private boolean removeConfirmed;
     private ModrinthClient.Hit chosen;
     private ModInstaller.Plan plan;
@@ -156,6 +165,7 @@ class LauncherScreen {
     /** Tests pass a renderer without GL and a Modrinth client and installer that do not use the network. */
     LauncherScreen(LauncherConfig config, Renderer renderer, ModrinthClient modrinth, ModInstaller installer) {
         this.config = config;
+        Appearance.load(config.home);
         this.crash = config.lastSession();
         this.r = renderer;
         this.suppliedModrinth = modrinth;
@@ -194,7 +204,7 @@ class LauncherScreen {
         input.install(window);
         r.setUp();
         animated = true;
-        intro = true;
+        intro = Appearance.intro != 2;
         int[] w = new int[1], h = new int[1];
         try (GLFWGamepadState pad = GLFWGamepadState.calloc()) {
             while (!glfwWindowShouldClose(window)) {
@@ -324,6 +334,10 @@ class LauncherScreen {
             }
             Input.Action action = event.action();
             lastInput = event.source();
+            if (intro && animated && (action == Input.Action.CONFIRM || action == Input.Action.BACK)) {
+                intro = false; // Any button skips the start-up animation.
+                continue;
+            }
             if (systemKeyboardOpen) {
                 if (action == Input.Action.BACK) { cancelSystemKeyboard(); break; }
                 continue;
@@ -331,6 +345,11 @@ class LauncherScreen {
             if (removePending != null) {
                 modalAction(action);
                 if (removePending == null) break;
+                continue;
+            }
+            if (filePending != null) {
+                fileModalAction(action);
+                if (filePending == null) break;
                 continue;
             }
             if (instanceRemovePending != null) {
@@ -384,7 +403,7 @@ class LauncherScreen {
             }
             if (!busy) {
                 act(event);
-                if (editor.active() || systemKeyboardOpen || removePending != null
+                if (editor.active() || systemKeyboardOpen || removePending != null || filePending != null
                         || instanceRemovePending != null || accountRemovePending != null || cloneOptions
                         || login != null || plan != null || pack != null || sharePreview != null) break;
             }
@@ -394,7 +413,8 @@ class LauncherScreen {
     private void beginEdit(Field field, Input.Source source) {
         editingField = field;
         InstanceStore.Instance current = config.selectedInstance();
-        String initial = field == Field.OFFLINE_NAME ? "" : field == Field.SEARCH ? query.toString()
+        String initial = field == Field.OFFLINE_NAME ? "" : field == Field.FILE_LINE ? text.lines.get(selected)
+                : field == Field.SEARCH ? query.toString()
                 : field == Field.JVM_ARGS ? current.jvmArgs()
                 : field == Field.GAME_ARGS ? current.gameArgs()
                 : nameMode == NameMode.RENAME ? config.instances.get(nameTargetId).name()
@@ -407,6 +427,8 @@ class LauncherScreen {
             systemKeyboardOpen = field == Field.SEARCH ? beginSystemKeyboard("Search mods", 100)
                     : field == Field.JVM_ARGS ? beginSystemKeyboard("JVM arguments", InstanceArguments.MAX_LENGTH, true)
                     : field == Field.GAME_ARGS ? beginSystemKeyboard("Minecraft arguments", InstanceArguments.MAX_LENGTH, true)
+                    : field == Field.FILE_LINE ? beginSystemKeyboard("Edit line " + (selected + 1),
+                            Math.min(4000, Math.max(400, text.lines.get(selected).length() + 200)))
                     : field == Field.OFFLINE_NAME ? beginSystemKeyboard("Offline player name", 16)
                     : beginSystemKeyboard("Instance name", 80);
             if (!systemKeyboardOpen) setStatus("System keyboard unavailable. Use a physical keyboard to edit.", WARN);
@@ -493,6 +515,12 @@ class LauncherScreen {
                 } catch (IOException failure) {
                     setStatus(failure.getMessage(), ERROR);
                 }
+            }
+        } else if (editingField == Field.FILE_LINE) {
+            if (accepted && text != null && selected < text.lines.size()) {
+                text.lines.set(selected, value.replace("\r", "").replace("\n", " "));
+                textDirty = true;
+                discardArmed = false;
             }
         } else if (editingField == Field.OFFLINE_NAME) {
             if (accepted) {
@@ -636,7 +664,8 @@ class LauncherScreen {
 
     /** No dialog, edit or work in progress: a click may change the page directly. */
     private boolean idle() {
-        return !busy && !editor.active() && !systemKeyboardOpen && removePending == null && instanceRemovePending == null
+        return !busy && !editor.active() && !systemKeyboardOpen && removePending == null && filePending == null
+                && instanceRemovePending == null
                 && accountRemovePending == null && login == null && !cloneOptions && plan == null && pack == null
                 && galleryOpen < 0 && sharePreview == null;
     }
@@ -679,6 +708,7 @@ class LauncherScreen {
     private void act(Input.Event event) {
         Input.Action a = event.action();
         if (a == Input.Action.PREV_SECTION || a == Input.Action.NEXT_SECTION) {
+            if (page == Page.EDIT && textDirty) { setStatus("Save (Start) or discard (Circle twice) your changes first.", WARN); return; }
             switchSection(a == Input.Action.NEXT_SECTION ? 1 : -1);
             return;
         }
@@ -711,8 +741,14 @@ class LauncherScreen {
             case ALT2 -> {
                 if (page == Page.MODS) remove();
                 else if (page == Page.ACCOUNTS) manageAccount(event.source());
+                else if (page == Page.FILES) askDelete();
+                else if (page == Page.EDIT) deleteLine();
             }
-            case MENU -> { if (page == Page.BROWSE) beginEdit(Field.SEARCH, event.source()); }
+            case ALT -> { if (page == Page.EDIT) insertLine(); }
+            case MENU -> {
+                if (page == Page.BROWSE) beginEdit(Field.SEARCH, event.source());
+                else if (page == Page.EDIT) saveText();
+            }
             default -> { }
         }
         selections[page.ordinal()] = selected;
@@ -726,13 +762,16 @@ class LauncherScreen {
             case CREATE -> 2;
             case ACCOUNTS -> accountList().size() + (offlineAvailable() ? 2 : 1);
             case MODS -> 1 + mods.size();
+            case FILES -> files == null ? 0 : fileRows.size() + (files.atRoot() ? 0 : 1);
+            case EDIT -> text == null ? 0 : text.lines.size();
+            case LOOK -> LOOK_ROWS;
             case BROWSE -> browseRows();
             case PROJECT -> 1;
         };
     }
 
     private void go(Page next, int select) {
-        if (animated && next != page) pageStart = System.nanoTime();
+        if (animated && Appearance.transitions && next != page) pageStart = System.nanoTime();
         selections[page.ordinal()] = selected;
         page = next;
         selected = select < 0 ? selections[next.ordinal()] : select;
@@ -769,6 +808,12 @@ class LauncherScreen {
                 if (selected == 0) openVersions();
                 else openBrowse(ModrinthClient.Type.MODPACK);
             }
+            case FILES -> filesConfirm();
+            case EDIT -> { if (text != null && selected < text.lines.size()) beginEdit(Field.FILE_LINE, source); }
+            case LOOK -> {
+                if (selected == 4) { Appearance.reset(); saveLook(); setStatus("Appearance reset.", GOOD); }
+                else lookAdjust(+1);
+            }
             case MODS -> {
                 if (selected == 0) openBrowse(config.loader() == VersionStore.Loader.VANILLA
                         ? ModrinthClient.Type.MODPACK : ModrinthClient.Type.MOD);
@@ -797,8 +842,13 @@ class LauncherScreen {
                 go(Page.INSTANCES, -1);
                 if (dirty) setStatus("Unsaved changes - open Instance settings and choose Save", WARN);
             }
-            case ACCOUNTS -> go(Page.INSTANCES, -1);
+            case ACCOUNTS, LOOK -> go(Page.INSTANCES, -1);
             case MODS -> go(Page.INSTANCES, -1);
+            case FILES -> {
+                if (files != null && !files.atRoot()) { files.up(); reloadFiles(); selected = 0; scrollers[Page.FILES.ordinal()].reset(); }
+                else go(Page.INSTANCES, -1);
+            }
+            case EDIT -> leaveText();
             case BROWSE -> {
                 go(browseFrom, -1);
                 if (browseFrom == Page.MODS) refreshMods();
@@ -841,15 +891,16 @@ class LauncherScreen {
                 switch (detailSelected) {
                     case 0 -> play();
                     case 1 -> { go(Page.MODS, -1); refreshMods(); setStatus("", DIM); }
-                    case 2 -> { go(Page.SETTINGS, 0); setStatus("", DIM); }
-                    case 3 -> { go(Page.CREATE, 0); setStatus("", DIM); }
-                    case 4 -> { nameMode = NameMode.CLONE; nameTargetId = current.id(); beginEdit(Field.INSTANCE_NAME, source); }
-                    case 5 -> { nameMode = NameMode.RENAME; nameTargetId = current.id(); beginEdit(Field.INSTANCE_NAME, source); }
-                    case 6 -> {
+                    case 2 -> openFiles();
+                    case 3 -> { go(Page.SETTINGS, 0); setStatus("", DIM); }
+                    case 4 -> { go(Page.CREATE, 0); setStatus("", DIM); }
+                    case 5 -> { nameMode = NameMode.CLONE; nameTargetId = current.id(); beginEdit(Field.INSTANCE_NAME, source); }
+                    case 6 -> { nameMode = NameMode.RENAME; nameTargetId = current.id(); beginEdit(Field.INSTANCE_NAME, source); }
+                    case 7 -> {
                         if (config.instances.list().size() <= 1) setStatus("Keep at least one instance.", WARN);
                         else { instanceRemovePending = current.id(); removeConfirmed = false; }
                     }
-                    case 7 -> reviewLog();
+                    case 8 -> reviewLog();
                     default -> closeWindow();
                 }
             }
@@ -861,7 +912,7 @@ class LauncherScreen {
     private volatile String workText;
     private volatile double workFraction = -1;
 
-    private static final List<String> HOME_ACTIONS = List.of("Play", "Mods", "Instance settings", "New instance",
+    private static final List<String> HOME_ACTIONS = List.of("Play", "Mods", "Files", "Instance settings", "New instance",
             "Clone", "Rename", "Remove", "Share crash log", "Quit");
     /** Heap, GPU memory, JVM arguments, Minecraft arguments, debug log, Save, Back. */
     private static final int SETTINGS_ROWS = 7;
@@ -1006,6 +1057,7 @@ class LauncherScreen {
     private void adjust(int direction) {
         if (page == Page.VERSIONS && selected == 0) { cycleLoader(direction); return; }
         if (page == Page.CREATE) { selected = (selected + 2 + direction) % 2; return; }
+        if (page == Page.LOOK) { lookAdjust(direction); return; }
         if (page != Page.SETTINGS) return;
         int step = direction * LauncherConfig.STEP_MIB;
         switch (selected) {
@@ -1884,6 +1936,9 @@ class LauncherScreen {
             case SETTINGS -> drawSettings(s);
             case CREATE -> drawCreate(s);
             case MODS -> drawMods(s);
+            case FILES -> drawFiles(s);
+            case EDIT -> drawEdit(s);
+            case LOOK -> drawLook(s);
             case BROWSE -> drawBrowse(s);
             case PROJECT -> drawProject(s);
             case VERSIONS -> drawVersions(s);
@@ -1898,6 +1953,7 @@ class LauncherScreen {
         }
 
         if (removePending != null) drawRemoveDialog(s);
+        if (filePending != null) drawFileDialog(s);
         if (instanceRemovePending != null) drawInstanceRemoveDialog(s);
         if (accountRemovePending != null) drawAccountRemoveDialog(s);
         if (login != null) drawLoginDialog(s);
@@ -1926,51 +1982,82 @@ class LauncherScreen {
         reveal = false;
     }
 
+    private static final float HEADER_MARK = 92f, INTRO_SECONDS = 5.3f;
+
+    /** Seconds since the launcher started drawing animated frames. */
+    private float clock() {
+        if (!animated) return 0;
+        long now = System.nanoTime();
+        if (clockStart == 0) clockStart = now;
+        return (now - clockStart) / 1e9f;
+    }
+
+    /** The gentle back-and-forth turn of the header mark; still when animations are off. */
+    private float sway() {
+        return 0.7854f + (animated && Appearance.sway ? 0.42f * (float) Math.sin(clock() * 0.45f) : 0f);
+    }
+
     /**
-     * The start-up sequence (about two seconds): the icon eases in on a soft glow with the name below it, a
-     * line sweeps out, then the icon glides up into its place in the header while the backdrop dissolves.
+     * The start-up sequence (about five seconds): eight blocks tumble in from every side and lock into one block,
+     * which flashes as the bright piece launches off its corner; the name is typed out letter by letter beneath
+     * it, then the mark flies up into the header while the backdrop dissolves.
      */
     private void drawIntro(float s) {
         if (!animated || !intro) return;
         long now = System.nanoTime();
         if (introStart == 0) introStart = now;
-        float t = (now - introStart) / 1e9f;
-        if (t >= 2.1f) { intro = false; return; }
+        float t = (now - introStart) / 1e9f * (Appearance.intro == 1 ? 2f : 1f);
+        if (t >= INTRO_SECONDS) { intro = false; return; }
         float w = r.width, h = r.height;
-        float flight = Motion.inOutCubic(Motion.phase(t, 1.25f, 0.8f));
-        float cover = 1 - Motion.smooth(Motion.phase(t, 1.3f, 0.7f));
-        float appear = Motion.outCubic(Motion.phase(t, 0f, 0.6f));
-        float leave = 1 - Motion.smooth(Motion.phase(t, 1.1f, 0.4f));
+        float fly = Motion.inOutCubic(Motion.phase(t, 4.15f, 0.95f));
+        float cover = 1 - Motion.smooth(Motion.phase(t, 4.2f, 0.95f));
+        float textOut = 1 - Motion.smooth(Motion.phase(t, 3.95f, 0.45f));
         drawBackdrop(cover);
 
-        float size0 = 230 * s, cx0 = w / 2, cy0 = h / 2 - 60 * s;
-        float settle = 0.84f + 0.16f * Motion.outCubic(Motion.phase(t, 0.05f, 0.85f));
-        float size = Motion.lerp(size0 * settle, 78 * s, flight);
-        float cx = Motion.lerp(cx0, 60 * s + 39 * s, flight), cy = Motion.lerp(cy0, 26 * s + 39 * s, flight);
-        // A slowly breathing glow behind the icon.
-        float pulse = 1 + 0.05f * (float) Math.sin(t * 3.2);
-        for (int i = 5; i >= 1; i--) {
-            float radius = (size / 2 + i * 30 * s) * pulse;
-            r.disc(cx - radius, cy - radius, radius * 2, Motion.alpha(ACCENT, 0.05f * appear * (1 - flight)));
-        }
-        if (r.artwork() > 0) r.roundImage(r.artwork(), cx - size / 2, cy - size / 2, size, size,
-                Motion.lerp(46 * s, 16 * s, flight), BACKGROUND);
-        else r.roundRect(cx - size / 2, cy - size / 2, size, size, 24 * s, ACCENT);
-        // The icon fades in through a cover of the same colour as the backdrop.
-        if (appear < 1) r.rect(cx - size / 2 - 2, cy - size / 2 - 2, size + 4, size + 4,
-                Motion.alpha(BACKGROUND, (1 - appear) * cover));
+        // The blocks arrive one after another; the camera starts fast and slows into a gentle turn.
+        for (int p = 0; p < Logo3D.PIECES; p++) introMark.arrive[p] = Motion.phase(t, 0.35f + p * 0.16f, 1.15f);
+        float impact = Motion.phase(t, 2.55f, 0.7f);
+        boolean landed = t > 2.55f;
+        introMark.flash = landed ? (1 - Motion.outCubic(impact)) * 0.9f : 0;
+        introMark.pulse = 1 + (landed ? 0.08f * (1 - Motion.outCubic(impact)) : 0f);
+        introMark.launch = Motion.phase(t, 2.9f, 0.9f);
+        float spin = 1 - Motion.outCubic(Motion.phase(t, 0.2f, 3.0f));
+        float introYaw = 0.7854f + spin * 6.2832f + Math.max(0, t - 2.6f) * 0.3f;
+        introMark.yaw = Motion.lerp(introYaw, sway(), fly);
+        introMark.pitch = 0.5f;
 
-        float title = Motion.outCubic(Motion.phase(t, 0.4f, 0.7f)) * leave;
-        float sub = Motion.outCubic(Motion.phase(t, 0.6f, 0.7f)) * leave;
-        String name = "Cyrene Launcher", tagline = "Minecraft on PlayStation 4";
-        float nameScale = 5.4f * s, tagScale = 2.6f * s, baseY = cy0 + size0 / 2 + 46 * s;
-        r.text(name, (w - r.width(name, nameScale)) / 2, baseY + (1 - title) * 26 * s, nameScale, Motion.alpha(TEXT, title));
-        r.text(tagline, (w - r.width(tagline, tagScale)) / 2, baseY + 92 * s + (1 - sub) * 18 * s, tagScale,
-                Motion.alpha(DIM, sub));
-        float track = 440 * s, bar = track * Motion.outExpo(Motion.phase(t, 0.55f, 0.85f));
-        float lineY = baseY + 160 * s;
-        r.roundRect((w - track) / 2, lineY, track, 5 * s, 2.5f * s, Motion.alpha(PANEL_HI, sub));
-        if (bar > 0) r.roundRect((w - bar) / 2, lineY, Math.max(5 * s, bar), 5 * s, 2.5f * s, Motion.alpha(ACCENT_HI, leave));
+        float cx = Motion.lerp(w / 2, 76 * s, fly), cy = Motion.lerp(h / 2 - 135 * s, 72 * s, fly);
+        float size = Motion.lerp(540 * s, HEADER_MARK * s, fly);
+        // A soft glow behind the blocks that breathes and swells on impact.
+        float glow = Motion.outCubic(Motion.phase(t, 0.3f, 1.8f)) * (1 - fly);
+        float swell = 1 + 0.06f * (float) Math.sin(t * 3.0) + (landed ? 0.25f * (1 - Motion.outCubic(impact)) : 0f);
+        for (int i = 6; i >= 1; i--) {
+            float radius = (size * 0.2f + i * 34 * s * (size / (540 * s))) * swell;
+            r.disc(cx - radius, cy - radius, radius * 2, Motion.alpha(ACCENT, 0.045f * glow));
+        }
+        introMark.draw(r, cx, cy, size);
+
+        // CYRENE appears letter by letter, LAUNCHER settles in below it, and a line sweeps out from the middle.
+        float titleY = h / 2 + 150 * s;
+        typeLetters("CYRENE", t, 2.9f, 0.08f, w / 2, titleY, 10.5f * s, 30 * s, TEXT, textOut, s);
+        typeLetters("LAUNCHER", t, 3.45f, 0.05f, w / 2, titleY + 150 * s, 3.4f * s, 24 * s, ACCENT_HI, textOut, s);
+        float track = 520 * s, bar = track * Motion.outExpo(Motion.phase(t, 3.3f, 0.9f));
+        float lineY = titleY + 235 * s;
+        if (bar > 0) r.roundRect((w - bar) / 2, lineY, Math.max(5 * s, bar), 5 * s, 2.5f * s, Motion.alpha(ACCENT_HI, textOut));
+    }
+
+    /** Draws {@code text} centred on x with each letter rising into place a little after the last. */
+    private void typeLetters(String text, float t, float start, float step, float centreX, float y, float scale,
+                             float gap, int color, float fade, float s) {
+        float total = gap * (text.length() - 1);
+        for (int i = 0; i < text.length(); i++) total += r.width(text.substring(i, i + 1), scale);
+        float x = centreX - total / 2;
+        for (int i = 0; i < text.length(); i++) {
+            String letter = text.substring(i, i + 1);
+            float e = Motion.outCubic(Motion.phase(t, start + i * step, 0.6f));
+            r.text(letter, x, y + (1 - e) * 36 * s, scale, Motion.alpha(color, e * fade));
+            x += r.width(letter, scale) + gap;
+        }
     }
 
     /**
@@ -2054,12 +2141,10 @@ class LauncherScreen {
     private void drawHeader(float s) {
         r.rect(0, 0, r.width, 130 * s, BAR);
         r.hgradient(0, 130 * s, r.width, 3 * s, ACCENT, LINE);
-        float logo = 78 * s;
-        if (r.artwork() > 0) {
-            // The art with rounded corners inside a thin rounded rim, as the PS4 shows application icons.
-            r.roundImage(r.artwork(), 60 * s, 26 * s, logo, logo, 16 * s, BAR);
-            r.roundFrame(60 * s, 26 * s, logo, logo, 16 * s, LINE);
-        } else r.roundRect(60 * s, 26 * s, logo, logo, 14 * s, ACCENT);
+        mark.settle();
+        mark.yaw = sway();
+        mark.launch = 1;
+        mark.draw(r, 76 * s, 72 * s, HEADER_MARK * s);
         r.textMiddle("Cyrene Launcher", 160 * s, 26 * s, 46 * s, 3.6f * s, TEXT);
         // The console and the mode it runs the launcher in, as the runner detected them.
         String[] mode = consoleMode(System.getProperty("orbis.console.mode", ""));
@@ -2086,11 +2171,11 @@ class LauncherScreen {
     }
 
     /** Mods and settings belong to an instance, so they open from it rather than from a tab. */
-    private static final Page[] SECTIONS = {Page.INSTANCES, Page.ACCOUNTS};
-    private static final String[] SECTION_TITLES = {"Instances", "Accounts"};
+    private static final Page[] SECTIONS = {Page.INSTANCES, Page.ACCOUNTS, Page.LOOK};
+    private static final String[] SECTION_TITLES = {"Instances", "Accounts", "Appearance"};
 
     private int section() {
-        return page == Page.ACCOUNTS ? 1 : 0;
+        return page == Page.ACCOUNTS ? 1 : page == Page.LOOK ? 2 : 0;
     }
 
     /** The sections as tabs between the shoulder buttons that switch them; clicking one opens it. */
@@ -2109,6 +2194,7 @@ class LauncherScreen {
             int index = i;
             clicks.add(x, y, w, h, null, () -> {
                 if (!idle()) return;
+                if (page == Page.EDIT && textDirty) { setStatus("Save (Start) or discard (Circle twice) your changes first.", WARN); return; }
                 go(SECTIONS[index], -1);
                 setStatus("", DIM);
             });
@@ -2118,7 +2204,7 @@ class LauncherScreen {
     }
 
     private String hint() {
-        if (removePending != null) return "Left/Right: choice   Cross/Enter: accept   Circle/Escape: cancel";
+        if (removePending != null || filePending != null) return "Left/Right: choice   Cross/Enter: accept   Circle/Escape: cancel";
         if (instanceRemovePending != null) return "Left/Right: choice   Cross/Enter: accept   Circle/Escape: cancel";
         if (accountRemovePending != null) return "Left/Right: choice   Cross/Enter: accept   Circle/Escape: cancel";
         if (plan != null || pack != null) return "Left/Right: choice   Cross/Enter: accept   Circle/Escape: cancel";
@@ -2131,6 +2217,9 @@ class LauncherScreen {
         if (editor.active()) return "Type: edit   Arrows/Home/End: caret   Enter: accept   Escape: cancel";
         return switch (page) {
             case MODS -> "Cross: open / enable-disable   Triangle: remove   Circle: back";
+            case FILES -> "Cross: open or edit   Triangle: delete   Circle: up one folder / back";
+            case EDIT -> "Cross: edit line   Square: new line   Triangle: delete line   Start: save   Circle: back";
+            case LOOK -> "Left/Right: change   Cross: change / reset   L1/R1: section   Circle: back";
             case BROWSE -> "Cross: open   Left/Right: tabs and sort   Start: search   Circle: back";
             case PROJECT -> galleryOpen >= 0 ? "Left/Right: previous / next image   Circle: close"
                     : "Up/Down: buttons, tabs, content   Left/Right: choose   Cross: select   Circle: back";
@@ -2372,6 +2461,7 @@ class LauncherScreen {
         dialog(x, y, w, h);
         r.text(editingField == Field.JVM_ARGS ? "JVM ARGUMENTS" : editingField == Field.GAME_ARGS ? "MINECRAFT ARGUMENTS"
                 : editingField == Field.OFFLINE_NAME ? "ADD OFFLINE ACCOUNT"
+                : editingField == Field.FILE_LINE ? "EDIT LINE " + (selected + 1)
                 : nameMode == NameMode.CREATE ? "CREATE INSTANCE" : nameMode == NameMode.CLONE
                 ? "CLONE INSTANCE" : "RENAME INSTANCE", x + 40 * s, y + 35 * s, 3.5f * s, TEXT);
         String value = editor.value();
@@ -2567,6 +2657,306 @@ class LauncherScreen {
                 2.5f * s, WARN);
         choice(x + 35 * s, y + 235 * s, "Cancel", offline ? "Remove" : "Sign out", removeConfirmed, ERROR,
                 () -> removeConfirmed = false, () -> removeConfirmed = true);
+    }
+
+    // ------------------------------------------------------------------ files, editor and appearance
+
+    private static final int LOOK_ROWS = 5;
+
+    private void openFiles() {
+        try {
+            files = new FileBrowser(config.gameDir);
+            reloadFiles();
+            go(Page.FILES, 0);
+            setStatus("", DIM);
+        } catch (IOException failure) {
+            setStatus("Cannot open the instance folder: " + failure.getMessage(), ERROR);
+        }
+    }
+
+    private void reloadFiles() {
+        if (files == null) return;
+        try { fileRows = files.list(); }
+        catch (IOException failure) {
+            fileRows = List.of();
+            setStatus("Cannot read this folder: " + failure.getMessage(), ERROR);
+        }
+        int count = items();
+        if (selected >= count) selected = Math.max(0, count - 1);
+    }
+
+    /** The entry shown on a row of the file list; null for the "up one folder" row. */
+    private FileBrowser.Entry fileAt(int row) {
+        int index = row - (files == null || files.atRoot() ? 0 : 1);
+        return index >= 0 && index < fileRows.size() ? fileRows.get(index) : null;
+    }
+
+    private void filesConfirm() {
+        if (files == null || selected >= items()) return;
+        if (!files.atRoot() && selected == 0) {
+            files.up();
+            reloadFiles();
+            selected = 0;
+            scrollers[Page.FILES.ordinal()].reset();
+            return;
+        }
+        FileBrowser.Entry entry = fileAt(selected);
+        if (entry == null) return;
+        if (entry.directory()) {
+            if (files.enter(entry)) {
+                reloadFiles();
+                selected = 0;
+                scrollers[Page.FILES.ordinal()].reset();
+            }
+        } else if (FileBrowser.editable(entry)) openText(entry.path());
+        else setStatus(entry.link() ? "Links cannot be opened here."
+                : entry.name() + " is not a small text file, so it cannot be edited here.", WARN);
+    }
+
+    private void askDelete() {
+        FileBrowser.Entry entry = files == null ? null : fileAt(selected);
+        if (entry == null) return;
+        filePending = entry.path();
+        fileConfirmed = false;
+    }
+
+    private void fileModalAction(Input.Action action) {
+        switch (action) {
+            case LEFT, UP -> fileConfirmed = false;
+            case RIGHT, DOWN -> fileConfirmed = true;
+            case BACK -> { filePending = null; input.releaseBarrier(); }
+            case CONFIRM -> {
+                Path target = filePending;
+                filePending = null;
+                if (fileConfirmed && files != null) {
+                    try {
+                        files.delete(target);
+                        setStatus("Deleted " + target.getFileName(), GOOD);
+                    } catch (IOException failure) {
+                        setStatus("Could not delete " + target.getFileName() + ": " + failure.getMessage(), ERROR);
+                    }
+                    reloadFiles();
+                    refreshMods();
+                }
+                input.releaseBarrier();
+            }
+            default -> { }
+        }
+    }
+
+    private void drawFileDialog(float s) {
+        float x = 400 * s, y = 350 * s;
+        dialog(x, y, 1120 * s, 320 * s);
+        boolean folder = Files.isDirectory(filePending, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        r.text(r.fit("Delete " + filePending.getFileName() + "?", 1040 * s, 3.5f * s), x + 40 * s, y + 50 * s, 3.5f * s, TEXT);
+        r.text(r.fit(folder ? "The folder and everything inside it will be deleted for good."
+                : "The file will be deleted for good.", 1040 * s, 2.6f * s), x + 40 * s, y + 125 * s, 2.6f * s, WARN);
+        choice(x + 40 * s, y + 220 * s, "Cancel", "Delete", fileConfirmed, ERROR,
+                () -> fileConfirmed = false, () -> fileConfirmed = true);
+    }
+
+    private void drawFiles(float s) {
+        if (files == null) { go(Page.INSTANCES, -1); return; }
+        pageTitle("Files", (files.atRoot() ? "Instance folder" : files.display()) + "  |  " + config.selectedInstance().name());
+        int count = items();
+        if (selected >= count) selected = Math.max(0, count - 1);
+        float x = 120 * s, w = 880 * s, rowH = 66 * s;
+        if (count == 0) r.text("This folder is empty.", x + 30 * s, 290 * s, 2.8f * s, DIM);
+        scrollList(scrollers[Page.FILES.ordinal()], count, selected, x, 270 * s, w, 9 * rowH, rowH, (i, y) -> {
+            boolean on = i == selected && !editor.active() && !systemKeyboardOpen || hovered(x, y, w, rowH - 6 * s);
+            r.roundRect(x, y, w, rowH - 6 * s, 12 * s, on ? PANEL_HI : PANEL);
+            if (on) r.roundRect(x, y + 8 * s, 6 * s, rowH - 6 * s - 16 * s, 3 * s, ACCENT);
+            hit(x, y, w, rowH - 6 * s, () -> selected = i, Input.Action.CONFIRM);
+            FileBrowser.Entry entry = fileAt(i);
+            if (entry == null) {
+                r.textMiddle(".. up one folder", x + 30 * s, y, rowH - 6 * s, 2.8f * s, ACCENT_HI);
+                return;
+            }
+            String label = entry.name() + (entry.directory() ? "/" : "");
+            r.textMiddle(r.fit(label, w - 260 * s, 2.8f * s), x + 30 * s, y, rowH - 6 * s, 2.8f * s,
+                    entry.directory() ? TEXT : entry.link() ? DIM : FileBrowser.editable(entry) ? TEXT : DIM);
+            String note = entry.directory() ? "folder" : entry.link() ? "link" : FileBrowser.size(entry.size());
+            r.textMiddle(note, x + w - r.width(note, 2.2f * s) - 24 * s, y, rowH - 6 * s, 2.2f * s, DIM);
+        });
+
+        float px = 1040 * s, py = 270 * s, pw = 760 * s, ph = 585 * s;
+        r.roundRect(px, py, pw, ph, 12 * s, PANEL);
+        FileBrowser.Entry entry = selected < count ? fileAt(selected) : null;
+        if (entry == null) {
+            r.text("INSTANCE FILES", px + 35 * s, py + 30 * s, 3.5f * s, TEXT);
+            float ty = py + 90 * s;
+            for (String line : r.wrap("Look through the folder of " + config.selectedInstance().name() + ": mods, "
+                    + "configs, saves and options. Open folders with Cross. Small text files (txt, json, toml, cfg, "
+                    + "properties, yaml and more) open in the editor. Triangle deletes the selected file or folder "
+                    + "after asking. Nothing outside this instance can be touched.", pw - 70 * s, 2.5f * s)) {
+                r.text(line, px + 35 * s, ty, 2.5f * s, DIM);
+                ty += 32 * s;
+            }
+            return;
+        }
+        r.text(r.fit(entry.name(), pw - 70 * s, 3.5f * s), px + 35 * s, py + 35 * s, 3.5f * s, TEXT);
+        String kind = entry.directory() ? "Folder" : entry.link() ? "Link" : FileBrowser.editable(entry)
+                ? "Text file, " + FileBrowser.size(entry.size()) : "File, " + FileBrowser.size(entry.size());
+        r.text(kind, px + 35 * s, py + 95 * s, 2.5f * s, DIM);
+        String where = files.display() + (files.atRoot() ? "" : "/") + entry.name();
+        r.text(r.fit(where, pw - 70 * s, 2.2f * s), px + 35 * s, py + 135 * s, 2.2f * s, DIM);
+        float by = py + ph - 85 * s;
+        boolean usable = entry.directory() || FileBrowser.editable(entry);
+        if (usable) {
+            boolean hover = hovered(px + 35 * s, by, 300 * s, 58 * s);
+            r.roundRect(px + 35 * s, by, 300 * s, 58 * s, 14 * s, hover ? ACCENT_HI : ACCENT);
+            r.textCentered(entry.directory() ? "Open" : "Edit", px + 35 * s, by, 300 * s, 58 * s, 3 * s, TEXT);
+            hit(px + 35 * s, by, 300 * s, 58 * s, null, Input.Action.CONFIRM);
+        }
+        r.roundRect(px + 365 * s, by, 300 * s, 58 * s, 14 * s, hovered(px + 365 * s, by, 300 * s, 58 * s) ? 0xffe8716d : ERROR);
+        r.textCentered("Delete", px + 365 * s, by, 300 * s, 58 * s, 3 * s, TEXT);
+        hit(px + 365 * s, by, 300 * s, 58 * s, null, Input.Action.ALT2);
+    }
+
+    private void openText(Path path) {
+        try {
+            text = TextFile.read(path);
+            textPath = path;
+            textDirty = false;
+            discardArmed = false;
+            go(Page.EDIT, 0);
+            setStatus("", DIM);
+        } catch (IOException failure) {
+            setStatus(failure.getMessage(), ERROR);
+        }
+    }
+
+    private void saveText() {
+        if (text == null || textPath == null) return;
+        try {
+            text.write(textPath);
+            textDirty = false;
+            discardArmed = false;
+            setStatus("Saved " + textPath.getFileName() + ".", GOOD);
+        } catch (IOException failure) {
+            setStatus("Could not save: " + failure.getMessage(), ERROR);
+        }
+    }
+
+    private void insertLine() {
+        if (text == null || text.lines.size() >= TextFile.MAX_LINES) return;
+        int at = Math.min(selected + 1, text.lines.size());
+        text.lines.add(at, "");
+        selected = at;
+        textDirty = true;
+        discardArmed = false;
+    }
+
+    private void deleteLine() {
+        if (text == null) return;
+        if (text.lines.size() == 1) text.lines.set(0, "");
+        else text.lines.remove(Math.min(selected, text.lines.size() - 1));
+        selected = Math.min(selected, text.lines.size() - 1);
+        textDirty = true;
+        discardArmed = false;
+    }
+
+    private void leaveText() {
+        if (textDirty && !discardArmed) {
+            discardArmed = true;
+            setStatus("Unsaved changes. Press Start to save, or Circle again to discard them.", WARN);
+            return;
+        }
+        text = null;
+        textPath = null;
+        textDirty = false;
+        discardArmed = false;
+        go(Page.FILES, -1);
+        reloadFiles();
+        setStatus("", DIM);
+    }
+
+    private void drawEdit(float s) {
+        if (text == null || textPath == null) { go(Page.FILES, -1); return; }
+        pageTitle("Edit", textPath.getFileName() + (textDirty ? "   (modified)" : "") + "  |  " + text.lines.size() + " lines");
+        int count = text.lines.size();
+        if (selected >= count) selected = count - 1;
+        float x = 120 * s, w = 1680 * s, rowH = 46 * s;
+        scrollList(scrollers[Page.EDIT.ordinal()], count, selected, x, 250 * s, w, 11 * rowH, rowH, (i, y) -> {
+            boolean on = i == selected && !editor.active() && !systemKeyboardOpen || hovered(x, y, w, rowH - 4 * s);
+            r.roundRect(x, y, w, rowH - 4 * s, 8 * s, on ? PANEL_HI : PANEL);
+            if (i == selected) r.roundRect(x, y + 6 * s, 5 * s, rowH - 4 * s - 12 * s, 2.5f * s, ACCENT);
+            hit(x, y, w, rowH - 4 * s, () -> selected = i, Input.Action.CONFIRM);
+            r.textMiddle(Integer.toString(i + 1), x + 16 * s, y, rowH - 4 * s, 2.1f * s, DIM);
+            String line = text.lines.get(i).replace("\t", "    ");
+            r.textMiddle(r.fit(line.isEmpty() ? " " : line, w - 150 * s, 2.4f * s), x + 110 * s, y, rowH - 4 * s, 2.4f * s, TEXT);
+        });
+        float by = 250 * s + 11 * rowH + 24 * s, bw = 300 * s, bh = 58 * s;
+        String[] labels = {"Save", "New line", "Delete line"};
+        Input.Action[] actions = {Input.Action.MENU, Input.Action.ALT, Input.Action.ALT2};
+        for (int i = 0; i < 3; i++) {
+            float bx = x + i * (bw + 30 * s);
+            boolean hover = hovered(bx, by, bw, bh);
+            int base = i == 0 ? (textDirty ? ACCENT : PANEL_HI) : i == 2 ? 0xff4a2530 : PANEL_HI;
+            r.roundRect(bx, by, bw, bh, 14 * s, hover ? (i == 0 ? ACCENT_HI : i == 2 ? 0xffe8716d : LINE) : base);
+            r.textCentered(labels[i], bx, by, bw, bh, 3 * s, TEXT);
+            hit(bx, by, bw, bh, null, actions[i]);
+        }
+    }
+
+    private void lookAdjust(int direction) {
+        switch (selected) {
+            case 0 -> Appearance.theme = Math.floorMod(Appearance.theme + direction, Appearance.THEMES.length);
+            case 1 -> Appearance.intro = Math.floorMod(Appearance.intro + direction, Appearance.INTRO_MODES.length);
+            case 2 -> Appearance.transitions = !Appearance.transitions;
+            case 3 -> Appearance.sway = !Appearance.sway;
+            default -> { return; }
+        }
+        Appearance.apply();
+        saveLook();
+    }
+
+    private void saveLook() {
+        try { Appearance.save(config.home); }
+        catch (IOException failure) { setStatus("Could not save appearance: " + failure.getMessage(), ERROR); }
+    }
+
+    private void drawLook(float s) {
+        pageTitle("Appearance", "Changes apply right away and are remembered");
+        int count = LOOK_ROWS;
+        if (selected >= count) selected = count - 1;
+        float x = 120 * s, w = 880 * s, rowH = 78 * s;
+        String[] labels = {"Theme", "Startup animation", "Page transitions", "Header logo motion", "Reset to defaults"};
+        scrollList(scrollers[Page.LOOK.ordinal()], count, selected, x, 270 * s, w, 7 * rowH, rowH, (i, y) -> {
+            boolean on = i == selected || hovered(x, y, w, rowH - 8 * s);
+            r.roundRect(x, y, w, rowH - 8 * s, 12 * s, on ? PANEL_HI : PANEL);
+            if (on) r.roundRect(x, y + 8 * s, 6 * s, rowH - 8 * s - 16 * s, 3 * s, ACCENT);
+            hit(x, y, w, rowH - 8 * s, () -> selected = i, Input.Action.CONFIRM);
+            r.textMiddle(labels[i], x + 30 * s, y, rowH - 8 * s, 3 * s, i == 4 ? ACCENT_HI : TEXT);
+            String value = switch (i) {
+                case 0 -> Appearance.current().name();
+                case 1 -> Appearance.INTRO_MODES[Appearance.intro];
+                case 2 -> Appearance.transitions ? "On" : "Off";
+                case 3 -> Appearance.sway ? "Sway" : "Still";
+                default -> "";
+            };
+            if (!value.isEmpty()) {
+                String shown = "<  " + value + "  >";
+                r.textMiddle(shown, x + w - r.width(shown, 2.8f * s) - 30 * s, y, rowH - 8 * s, 2.8f * s, ACCENT_HI);
+            }
+        });
+
+        float px = 1040 * s, py = 270 * s, pw = 760 * s, ph = 585 * s;
+        r.roundRect(px, py, pw, ph, 12 * s, PANEL);
+        r.text("THEMES", px + 35 * s, py + 30 * s, 3.5f * s, TEXT);
+        float tw = 320 * s, th = 120 * s, gap = 30 * s;
+        for (int i = 0; i < Appearance.THEMES.length; i++) {
+            Appearance.Theme theme = Appearance.THEMES[i];
+            float tx = px + 35 * s + (i % 2) * (tw + gap), ty = py + 100 * s + (i / 2) * (th + gap);
+            r.roundRect(tx, ty, tw, th, 16 * s, theme.accent());
+            r.roundRect(tx, ty + th - 34 * s, tw, 34 * s, 16 * s, theme.accentHi());
+            r.roundRect(tx, ty + th - 50 * s, tw, 30 * s, 0, theme.accent());
+            r.textMiddle(theme.name(), tx + 22 * s, ty, th - 36 * s, 2.8f * s, TEXT);
+            if (i == Appearance.theme) r.roundFrame(tx - 4 * s, ty - 4 * s, tw + 8 * s, th + 8 * s, 20 * s, WHITE);
+            else if (hovered(tx, ty, tw, th)) r.roundFrame(tx - 4 * s, ty - 4 * s, tw + 8 * s, th + 8 * s, 20 * s, LINE);
+            int index = i;
+            hit(tx, ty, tw, th, () -> { Appearance.theme = index; Appearance.apply(); saveLook(); selected = 0; }, Input.Action.ALT);
+        }
     }
 
     private void drawRemoveDialog(float s) {
