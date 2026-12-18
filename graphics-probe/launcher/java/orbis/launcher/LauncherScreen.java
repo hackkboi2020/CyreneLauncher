@@ -85,7 +85,13 @@ class LauncherScreen {
     /** Animation clocks. Only run() turns them on, so tests and screenshots draw settled frames. */
     private boolean animated, intro;
     private long introStart, pageStart, clockStart;
-    private final Logo3D mark = new Logo3D(), introMark = new Logo3D();
+    private final Logo3D mark = new Logo3D(), introMark = new Logo3D(), bannerMark = new Logo3D();
+    /** Menu animations: when and from which side the page came in, eased highlights, the tab pill, dialog pop-in. */
+    private long pageClock, modalStart;
+    private int pageDir = 1;
+    private float shiftX, shiftY, pillX, pillW, popFade = 1f;
+    private boolean modalWas;
+    private java.util.Map<Long, Float> glowNow = new java.util.HashMap<>(), glowNext = new java.util.HashMap<>();
     /** While rows of a scrolled list are drawn: the view their click regions are cut to. */
     private float[] hitClip;
     private String status = "";
@@ -647,7 +653,15 @@ class LauncherScreen {
         hitClip = new float[]{x, y, w, h};
         try {
             int first = Math.max(0, (int) (offset / rowH)), last = Math.min(count - 1, (int) ((offset + h) / rowH));
-            for (int i = first; i <= last; i++) row.draw(i, y + i * rowH - offset);
+            float age = pageAge();
+            for (int i = first; i <= last; i++) {
+                // Rows glide in one after another when a page opens.
+                float e = age < 1.4f ? Motion.outCubic(Motion.phase(age, 0.05f + 0.04f * Math.min(i - first, 10), 0.36f)) : 1f;
+                float dx = (1 - e) * 70 * r.s * pageDir;
+                if (dx != 0) shift(dx, 0);
+                row.draw(i, y + i * rowH - offset);
+                if (dx != 0) shift(-dx, 0);
+            }
         } finally {
             hitClip = null;
             r.unclip();
@@ -771,6 +785,11 @@ class LauncherScreen {
     }
 
     private void go(Page next, int select) {
+        if (animated && next != page) {
+            pageClock = System.nanoTime();
+            int from = sectionOf(page), to = sectionOf(next);
+            pageDir = from != to ? Integer.signum(to - from) : select < 0 ? -1 : 1;
+        }
         if (animated && Appearance.transitions && next != page) pageStart = System.nanoTime();
         selections[page.ordinal()] = selected;
         page = next;
@@ -1920,6 +1939,37 @@ class LauncherScreen {
 
     // ------------------------------------------------------------------ drawing
 
+    private boolean motion() { return animated && Appearance.transitions; }
+
+    /** Seconds since the current page opened (large when no page change is being animated). */
+    private float pageAge() {
+        return !motion() || pageClock == 0 ? 99f : (System.nanoTime() - pageClock) / 1e9f;
+    }
+
+    /** Moves what is drawn and where it answers the pointer, together, for the animations. */
+    private void shift(float dx, float dy) {
+        r.shift(dx, dy);
+        clicks.shift(dx, dy);
+        shiftX += dx;
+        shiftY += dy;
+    }
+
+    /**
+     * An eased 0..1 version of "is this on": rows, buttons and tabs fade their highlight in and out as the
+     * selection moves, instead of snapping. Keyed by where the thing is drawn.
+     */
+    private float glow(float x, float y, boolean on) {
+        float target = on ? 1f : 0f;
+        if (!motion()) return target;
+        long key = ((long) Float.floatToIntBits(x) << 32) | (Float.floatToIntBits(y) & 0xffffffffL);
+        Float known = glowNow.get(key);
+        float value = known == null ? target : known + (target - known) * (1 - (float) Math.exp(-18 * frameSeconds));
+        glowNext.put(key, value);
+        return value;
+    }
+
+    private int fill(boolean on, float x, float y) { return Motion.mix(PANEL, PANEL_HI, glow(x, y, on)); }
+
     /** The window background: a soft glow at the top settling into the base colour. */
     private void drawBackdrop(float opacity) {
         r.gradient(0, 0, r.width, r.height * 0.5f, Motion.alpha(BACKGROUND_TOP, opacity), Motion.alpha(BACKGROUND, opacity));
@@ -1928,8 +1978,19 @@ class LauncherScreen {
 
     private void draw() {
         float s = r.s;
+        glowNow = glowNext;
+        glowNext = new java.util.HashMap<>();
+        shiftX = 0;
+        shiftY = 0;
         drawBackdrop(1f);
         drawHeader(s);
+        // The page slides in from the side it came from.
+        float slide = 0;
+        if (motion()) {
+            float age = pageAge();
+            if (age < 0.36f) slide = pageDir * 110 * s * (1 - Motion.outCubic(age / 0.36f));
+        }
+        if (slide != 0) shift(slide, 0);
         switch (page) {
             case INSTANCES -> drawHome(s);
             case ACCOUNTS -> drawAccounts(s);
@@ -1944,6 +2005,7 @@ class LauncherScreen {
             case VERSIONS -> drawVersions(s);
         }
         r.unclip();
+        if (slide != 0) shift(-slide, 0);
         if (animated && pageStart != 0) {
             // A new page fades in from the background instead of snapping into place.
             float progress = (System.nanoTime() - pageStart) / 1e9f / 0.24f;
@@ -1952,6 +2014,15 @@ class LauncherScreen {
                     Motion.alpha(BACKGROUND, 0.92f * (1 - Motion.outCubic(progress))));
         }
 
+        boolean modal = removePending != null || filePending != null || instanceRemovePending != null
+                || accountRemovePending != null || login != null || sharePreview != null || cloneOptions
+                || plan != null || pack != null || editor.active() && editingField != null && editingField != Field.SEARCH;
+        if (modal && !modalWas) modalStart = System.nanoTime();
+        modalWas = modal;
+        popFade = !modal || !motion() ? 1f
+                : Motion.outCubic(Motion.phase((System.nanoTime() - modalStart) / 1e9f, 0f, 0.28f));
+        float lift = (1 - popFade) * 44 * s;
+        if (lift != 0) shift(0, lift);
         if (removePending != null) drawRemoveDialog(s);
         if (filePending != null) drawFileDialog(s);
         if (instanceRemovePending != null) drawInstanceRemoveDialog(s);
@@ -1962,6 +2033,7 @@ class LauncherScreen {
         if (plan != null) drawPlanDialog(s);
         if (pack != null) drawPackDialog(s);
         if (editor.active() && editingField != null && editingField != Field.SEARCH) drawNameDialog(s);
+        if (lift != 0) shift(0, -lift);
         String shownStatus = instanceOperation != null ? instanceOperation.progress()
                 : busy && workText != null ? workText : status;
         double fraction = instanceOperation != null ? instanceOperation.fraction() : busy && workText != null ? workFraction : -1;
@@ -2174,8 +2246,10 @@ class LauncherScreen {
     private static final Page[] SECTIONS = {Page.INSTANCES, Page.ACCOUNTS, Page.LOOK};
     private static final String[] SECTION_TITLES = {"Instances", "Accounts", "Appearance"};
 
-    private int section() {
-        return page == Page.ACCOUNTS ? 1 : page == Page.LOOK ? 2 : 0;
+    private int section() { return sectionOf(page); }
+
+    private static int sectionOf(Page p) {
+        return p == Page.ACCOUNTS ? 1 : p == Page.LOOK ? 2 : 0;
     }
 
     /** The sections as tabs between the shoulder buttons that switch them; clicking one opens it. */
@@ -2186,20 +2260,37 @@ class LauncherScreen {
         float x = (r.width - total) / 2 - 20 * s;
         x += r.button("L1", x - 70 * s, y + (h - 38 * s) / 2, 38 * s) - 70 * s + 20 * s;
         int current = section();
+        float[] xs = new float[SECTIONS.length], ws = new float[SECTIONS.length];
+        float cursor = x;
         for (int i = 0; i < SECTIONS.length; i++) {
-            float w = r.width(SECTION_TITLES[i], scale) + 2 * pad;
-            if (i == current) r.roundRect(x, y, w, h, h / 2, ACCENT);
-            else if (hovered(x, y, w, h)) r.roundRect(x, y, w, h, h / 2, PANEL_HI);
-            r.textMiddle(SECTION_TITLES[i], x + pad, y, h, scale, i == current || hovered(x, y, w, h) ? TEXT : DIM);
+            ws[i] = r.width(SECTION_TITLES[i], scale) + 2 * pad;
+            xs[i] = cursor;
+            cursor += ws[i] + gap;
+        }
+        // The highlighted pill glides from tab to tab.
+        if (pillW == 0 || !motion()) { pillX = xs[current]; pillW = ws[current]; }
+        else {
+            float ease = 1 - (float) Math.exp(-14 * frameSeconds);
+            pillX += (xs[current] - pillX) * ease;
+            pillW += (ws[current] - pillW) * ease;
+        }
+        r.roundRect(pillX, y, pillW, h, h / 2, ACCENT);
+        for (int i = 0; i < SECTIONS.length; i++) {
+            float tx = xs[i], w = ws[i];
+            boolean hot = hovered(tx, y, w, h);
+            if (i != current && hot) r.roundRect(tx, y, w, h, h / 2, Motion.alpha(PANEL_HI, glow(tx, y, true)));
+            else glow(tx, y, false);
+            r.textMiddle(SECTION_TITLES[i], tx + pad, y, h, scale,
+                    Motion.mix(DIM, TEXT, glow(tx + 0.02f, y, i == current || hot)));
             int index = i;
-            clicks.add(x, y, w, h, null, () -> {
+            clicks.add(tx, y, w, h, null, () -> {
                 if (!idle()) return;
                 if (page == Page.EDIT && textDirty) { setStatus("Save (Start) or discard (Circle twice) your changes first.", WARN); return; }
                 go(SECTIONS[index], -1);
                 setStatus("", DIM);
             });
-            x += w + gap;
         }
+        x = cursor;
         r.button("R1", x + 12 * s, y + (h - 38 * s) / 2, 38 * s);
     }
 
@@ -2267,8 +2358,15 @@ class LauncherScreen {
         InstanceStore.Instance active = config.selectedInstance();
         float x = 930 * s, w = 870 * s, top = 168 * s, banner = 150 * s, cardH = 300 * s;
         r.roundRect(x, top, w, cardH, 18 * s, PANEL);
-        if (r.artwork() > 0) {
-            r.image(r.artwork(), x, top, w, banner, 0, 0.30f, 1, 0.30f + (banner / w), WHITE);
+        {
+            // A banner in the theme colours, with the mark peeking in from the right.
+            r.clip(x, top, w, banner);
+            r.hgradient(x, top, w, banner, Motion.mix(ACCENT_DARK, PANEL, 0.25f), Motion.mix(PANEL_HI, ACCENT_DARK, 0.35f));
+            bannerMark.settle();
+            bannerMark.yaw = sway();
+            bannerMark.launch = 1;
+            bannerMark.draw(r, x + w - 190 * s, top + banner * 0.85f, 360 * s);
+            r.unclip();
             r.roundCorners(x, top, w, banner, 18 * s, BACKGROUND, true, false);
             // Fade the art into the card: whole-pixel bands, so none overlap into darker lines.
             int bands = 32;
@@ -2317,27 +2415,31 @@ class LauncherScreen {
     /** Whether the mouse is in use and over the rectangle, outside any clip the hit regions honour. */
     private boolean hovered(float x, float y, float w, float h) {
         if (lastInput != Input.Source.MOUSE || systemKeyboardOpen) return false;
-        if (hitClip != null && (mouseX < hitClip[0] || mouseY < hitClip[1] || mouseX >= hitClip[0] + hitClip[2]
-                || mouseY >= hitClip[1] + hitClip[3])) return false;
-        return mouseX >= x && mouseY >= y && mouseX < x + w && mouseY < y + h;
+        float mx = mouseX - shiftX, my = mouseY - shiftY;
+        if (hitClip != null && (mx < hitClip[0] || my < hitClip[1] || mx >= hitClip[0] + hitClip[2]
+                || my >= hitClip[1] + hitClip[3])) return false;
+        return mx >= x && my >= y && mx < x + w && my < y + h;
     }
 
     /** A list row: a panel, and when chosen (or under the mouse) a lighter one marked with the accent on its left. */
     private void row(float x, float y, float w, float h, boolean chosen) {
         float s = r.s;
-        if (!chosen && hovered(x, y, w, h)) { r.roundRect(x, y, w, h, 12 * s, PANEL_HI); return; }
-        if (chosen) {
-            r.roundRect(x, y, w, h, 12 * s, PANEL_HI);
-            r.roundRect(x, y + h * 0.18f, 6 * s, h * 0.64f, 3 * s, ACCENT);
+        float hot = glow(x, y, chosen || hovered(x, y, w, h));
+        if (hot > 0.01f) r.roundRect(x, y, w, h, 12 * s, Motion.alpha(PANEL_HI, hot));
+        float mark = glow(x + 0.01f, y, chosen);
+        if (mark > 0.01f) {
+            float bar = h * 0.64f * mark;
+            r.roundRect(x, y + (h - bar) / 2, 6 * s, bar, 3 * s, ACCENT);
         }
     }
 
     /** Amethyst's play button: a raised amethyst block with the label in the middle. */
     private void playButton(float x, float y, float w, float h, boolean focused) {
         float s = r.s;
-        if (focused) r.roundRect(x - 5 * s, y - 5 * s, w + 10 * s, h + 10 * s, 18 * s, WHITE);
+        float lit = glow(x, y, focused);
+        if (lit > 0.01f) r.roundRect(x - 5 * s, y - 5 * s, w + 10 * s, h + 10 * s, 18 * s, Motion.alpha(WHITE, lit));
         r.roundRect(x, y, w, h, 14 * s, ACCENT_DARK);
-        r.roundRect(x, y, w, h - 7 * s, 14 * s, focused ? ACCENT_HI : ACCENT);
+        r.roundRect(x, y, w, h - 7 * s, 14 * s, Motion.mix(ACCENT, ACCENT_HI, lit));
         r.rect(x + 14 * s, y + 4 * s, w - 28 * s, 3 * s, 0x40ffffff);
         String label = "PLAY";
         // Centred on the raised face, above the darker lip.
@@ -2436,7 +2538,7 @@ class LauncherScreen {
     /** A dialog panel; everything drawn before it stops answering the mouse. */
     private void dialog(float x, float y, float w, float h) {
         clicks.modal();
-        r.rect(0, 0, r.width, r.height, 0x80000000);
+        r.rect(-r.tx, -r.ty, r.width, r.height, Motion.alpha(0x80000000, popFade));
         r.roundRect(x, y, w, h, 20 * r.s, PANEL_HI);
         r.roundRect(x + 30 * r.s, y, w - 60 * r.s, 6 * r.s, 3 * r.s, ACCENT);
     }
@@ -2764,7 +2866,7 @@ class LauncherScreen {
         if (count == 0) r.text("This folder is empty.", x + 30 * s, 290 * s, 2.8f * s, DIM);
         scrollList(scrollers[Page.FILES.ordinal()], count, selected, x, 270 * s, w, 9 * rowH, rowH, (i, y) -> {
             boolean on = i == selected && !editor.active() && !systemKeyboardOpen || hovered(x, y, w, rowH - 6 * s);
-            r.roundRect(x, y, w, rowH - 6 * s, 12 * s, on ? PANEL_HI : PANEL);
+            r.roundRect(x, y, w, rowH - 6 * s, 12 * s, fill(on, x, y));
             if (on) r.roundRect(x, y + 8 * s, 6 * s, rowH - 6 * s - 16 * s, 3 * s, ACCENT);
             hit(x, y, w, rowH - 6 * s, () -> selected = i, Input.Action.CONFIRM);
             FileBrowser.Entry entry = fileAt(i);
@@ -2879,7 +2981,7 @@ class LauncherScreen {
         float x = 120 * s, w = 1680 * s, rowH = 46 * s;
         scrollList(scrollers[Page.EDIT.ordinal()], count, selected, x, 250 * s, w, 11 * rowH, rowH, (i, y) -> {
             boolean on = i == selected && !editor.active() && !systemKeyboardOpen || hovered(x, y, w, rowH - 4 * s);
-            r.roundRect(x, y, w, rowH - 4 * s, 8 * s, on ? PANEL_HI : PANEL);
+            r.roundRect(x, y, w, rowH - 4 * s, 8 * s, fill(on, x, y));
             if (i == selected) r.roundRect(x, y + 6 * s, 5 * s, rowH - 4 * s - 12 * s, 2.5f * s, ACCENT);
             hit(x, y, w, rowH - 4 * s, () -> selected = i, Input.Action.CONFIRM);
             r.textMiddle(Integer.toString(i + 1), x + 16 * s, y, rowH - 4 * s, 2.1f * s, DIM);
@@ -2921,10 +3023,10 @@ class LauncherScreen {
         int count = LOOK_ROWS;
         if (selected >= count) selected = count - 1;
         float x = 120 * s, w = 880 * s, rowH = 78 * s;
-        String[] labels = {"Theme", "Startup animation", "Page transitions", "Header logo motion", "Reset to defaults"};
+        String[] labels = {"Theme", "Startup animation", "Menu animations", "Header logo motion", "Reset to defaults"};
         scrollList(scrollers[Page.LOOK.ordinal()], count, selected, x, 270 * s, w, 7 * rowH, rowH, (i, y) -> {
             boolean on = i == selected || hovered(x, y, w, rowH - 8 * s);
-            r.roundRect(x, y, w, rowH - 8 * s, 12 * s, on ? PANEL_HI : PANEL);
+            r.roundRect(x, y, w, rowH - 8 * s, 12 * s, fill(on, x, y));
             if (on) r.roundRect(x, y + 8 * s, 6 * s, rowH - 8 * s - 16 * s, 3 * s, ACCENT);
             hit(x, y, w, rowH - 8 * s, () -> selected = i, Input.Action.CONFIRM);
             r.textMiddle(labels[i], x + 30 * s, y, rowH - 8 * s, 3 * s, i == 4 ? ACCENT_HI : TEXT);
@@ -3149,9 +3251,9 @@ class LauncherScreen {
             float x = x0 + i * (w + gap);
             boolean on = selected == i || hovered(x, y, w, h);
             if (on) r.roundRect(x - 5 * s, y - 5 * s, w + 10 * s, h + 10 * s, 26 * s, ACCENT);
-            r.roundRect(x, y, w, h, 22 * s, on ? PANEL_HI : PANEL);
+            r.roundRect(x, y, w, h, 22 * s, fill(on, x, y));
             if (i == 0 && r.artwork() > 0)
-                r.roundImage(r.artwork(), x + 40 * s, y + 40 * s, 160 * s, 160 * s, 24 * s, on ? PANEL_HI : PANEL);
+                r.roundImage(r.artwork(), x + 40 * s, y + 40 * s, 160 * s, 160 * s, 24 * s, fill(on, x, y));
             else {
                 r.roundRect(x + 40 * s, y + 40 * s, 160 * s, 160 * s, 24 * s, ACCENT_DARK);
                 r.textCentered(cards[i][2], x + 40 * s, y + 40 * s, 160 * s, 160 * s, 8 * s, TEXT);
@@ -3177,7 +3279,7 @@ class LauncherScreen {
         float x = 120 * s, w = 880 * s, rowH = 66 * s;
         scrollList(scrollers[Page.MODS.ordinal()], count, selected, x, 270 * s, w, 9 * rowH, rowH, (i, y) -> {
             boolean on2 = i == selected && !editor.active() && !systemKeyboardOpen || hovered(x, y, w, rowH - 6 * s);
-            r.roundRect(x, y, w, rowH - 6 * s, 12 * s, on2 ? PANEL_HI : PANEL);
+            r.roundRect(x, y, w, rowH - 6 * s, 12 * s, fill(on2, x, y));
             if (on2) r.roundRect(x, y + 8 * s, 6 * s, rowH - 6 * s - 16 * s, 3 * s, ACCENT);
             hit(x, y, w, rowH - 6 * s, () -> selected = i, Input.Action.CONFIRM);
             if (i == 0) {
@@ -3338,7 +3440,7 @@ class LauncherScreen {
 
     private void drawCard(ModrinthClient.Hit h, float x, float y, float w, float ch, boolean on) {
         float s = r.s;
-        r.roundRect(x, y, w, ch, 12 * s, on || hovered(x, y, w, ch) ? PANEL_HI : PANEL);
+        r.roundRect(x, y, w, ch, 12 * s, fill(on || hovered(x, y, w, ch), x, y));
         if (on) r.roundRect(x, y + 8 * s, 6 * s, ch - 16 * s, 3 * s, ACCENT);
         picture(h.iconUrl(), ImageCache.Size.ICON, x + 16 * s, y + 13 * s, 80 * s, 80 * s, false, h.title());
         float tx = x + 116 * s, right = x + w - 24 * s;

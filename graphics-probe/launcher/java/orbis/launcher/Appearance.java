@@ -11,15 +11,16 @@ import java.util.Properties;
 final class Appearance {
     private Appearance() { }
 
-    record Theme(String name, int accent, int accentHi, int accentDark, int glow, int spark) { }
+    /** A theme: the hue that tints every surface, and its accent colours. */
+    record Theme(String name, float hue, int accent, int accentHi, int accentDark, int spark) { }
 
     static final Theme[] THEMES = {
-            new Theme("Midnight Blue", 0xff2563eb, 0xff4d8dff, 0xff1e3a8a, 0xff0f1626, 0xff6fe3ff),
-            new Theme("Emerald", 0xff059669, 0xff10b981, 0xff065f46, 0xff0c1b1d, 0xffb4f5d6),
-            new Theme("Sunset", 0xffea580c, 0xfff97316, 0xff9a3412, 0xff1c140f, 0xffffd08a),
-            new Theme("Rose", 0xffe11d48, 0xfffb4d70, 0xff9f1239, 0xff1c0f18, 0xffffb8cb),
-            new Theme("Violet", 0xff7c3aed, 0xff9d6bff, 0xff5b21b6, 0xff16112b, 0xffdcc0ff),
-            new Theme("Ocean", 0xff0891b2, 0xff22b8d8, 0xff155e75, 0xff0c1a26, 0xffa8f4ff)};
+            new Theme("Midnight Blue", 222, 0xff2563eb, 0xff4d8dff, 0xff1e3a8a, 0xff6fe3ff),
+            new Theme("Emerald", 160, 0xff059669, 0xff10b981, 0xff065f46, 0xffb4f5d6),
+            new Theme("Sunset", 22, 0xffea580c, 0xfff97316, 0xff9a3412, 0xffffd08a),
+            new Theme("Rose", 345, 0xffe11d48, 0xfffb4d70, 0xff9f1239, 0xffffb8cb),
+            new Theme("Violet", 262, 0xff7c3aed, 0xff9d6bff, 0xff5b21b6, 0xffdcc0ff),
+            new Theme("Ocean", 195, 0xff0891b2, 0xff22b8d8, 0xff155e75, 0xffa8f4ff)};
     static final String[] INTRO_MODES = {"Full", "Short", "Off"};
 
     static int theme, intro;
@@ -27,14 +28,40 @@ final class Appearance {
 
     static Theme current() { return THEMES[theme]; }
 
-    /** Colours the interface in the chosen theme. */
+    /** Colours the interface in the chosen theme: accents and every surface (backgrounds, panels, bars, lines). */
     static void apply() {
         Theme t = current();
         Renderer.ACCENT = t.accent();
         Renderer.ACCENT_HI = t.accentHi();
         Renderer.ACCENT_DARK = t.accentDark();
-        Renderer.BACKGROUND_TOP = t.glow();
         Renderer.SPARK = t.spark();
+        float h = t.hue();
+        Renderer.BACKGROUND = hsl(h, 0.38f, 0.065f);
+        Renderer.BACKGROUND_TOP = hsl(h, 0.40f, 0.105f);
+        Renderer.PANEL = hsl(h, 0.36f, 0.115f);
+        Renderer.PANEL_HI = hsl(h, 0.36f, 0.175f);
+        Renderer.BAR = hsl(h, 0.38f, 0.085f);
+        Renderer.LINE = hsl(h, 0.28f, 0.21f);
+        Renderer.CHIP = hsl(h, 0.30f, 0.20f);
+        Renderer.DIM = hsl(h, 0.18f, 0.68f);
+        Renderer.DARK = hsl(h, 0.40f, 0.04f);
+        Renderer.SHADE = (0xc0 << 24) | (Renderer.DARK & 0xffffff);
+    }
+
+    /** An opaque colour from hue (degrees), saturation and lightness. */
+    static int hsl(float hue, float saturation, float lightness) {
+        float chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+        float h = (hue % 360 + 360) % 360 / 60f;
+        float x = chroma * (1 - Math.abs(h % 2 - 1));
+        float r = 0, g = 0, b = 0;
+        if (h < 1) { r = chroma; g = x; }
+        else if (h < 2) { r = x; g = chroma; }
+        else if (h < 3) { g = chroma; b = x; }
+        else if (h < 4) { g = x; b = chroma; }
+        else if (h < 5) { r = x; b = chroma; }
+        else { r = chroma; b = x; }
+        float m = lightness - chroma / 2;
+        return 0xff000000 | Math.round((r + m) * 255) << 16 | Math.round((g + m) * 255) << 8 | Math.round((b + m) * 255);
     }
 
     static void reset() {

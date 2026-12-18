@@ -19,11 +19,14 @@ final class Clicks {
         boolean contains(float px, float py) { return px >= x && py >= y && px < x + w && py < y + h; }
     }
 
+    private float shiftX, shiftY;
     private List<Region> building = new ArrayList<>(), live = new ArrayList<>();
     private List<Area> buildingAreas = new ArrayList<>(), liveAreas = new ArrayList<>();
 
     /** Starts a frame's regions; the previous frame's stay live until {@link #end}. */
     void begin() {
+        shiftX = 0;
+        shiftY = 0;
         building = new ArrayList<>();
         buildingAreas = new ArrayList<>();
     }
@@ -33,13 +36,19 @@ final class Clicks {
         liveAreas = buildingAreas;
     }
 
+    /** Regions added from now on are moved by this much (what is drawn is moved by the same amount). */
+    void shift(float dx, float dy) {
+        shiftX += dx;
+        shiftY += dy;
+    }
+
     /** hover or click may be null. */
     void add(float x, float y, float w, float h, Runnable hover, Runnable click) {
-        if (w > 0 && h > 0) building.add(new Region(x, y, w, h, hover, click));
+        if (w > 0 && h > 0) building.add(new Region(x + shiftX, y + shiftY, w, h, hover, click));
     }
 
     void wheel(float x, float y, float w, float h, Wheel wheel) {
-        if (w > 0 && h > 0) buildingAreas.add(new Area(x, y, w, h, wheel));
+        if (w > 0 && h > 0) buildingAreas.add(new Area(x + shiftX, y + shiftY, w, h, wheel));
     }
 
     /** Everything recorded so far this frame lies beneath a dialog and stops answering. */

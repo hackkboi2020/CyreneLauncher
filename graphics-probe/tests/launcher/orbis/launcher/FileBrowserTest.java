@@ -78,6 +78,11 @@ public final class FileBrowserTest {
         Appearance.theme = 3; Appearance.intro = 1; Appearance.transitions = false; Appearance.sway = false;
         Appearance.apply();
         check(Renderer.ACCENT == Appearance.THEMES[3].accent(), "the theme colours the interface");
+        int rosePanel = Renderer.PANEL, roseBackground = Renderer.BACKGROUND;
+        Appearance.theme = 0; Appearance.apply();
+        check(rosePanel != Renderer.PANEL && roseBackground != Renderer.BACKGROUND, "a theme tints the surfaces, not just the accent");
+        check((Renderer.PANEL >>> 24) == 255 && (rosePanel >>> 24) == 255, "surfaces stay opaque");
+        Appearance.theme = 3; Appearance.apply();
         Appearance.save(home);
         Appearance.reset();
         Appearance.load(home);

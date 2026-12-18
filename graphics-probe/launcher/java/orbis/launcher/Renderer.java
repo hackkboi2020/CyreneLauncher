@@ -22,12 +22,12 @@ import static org.lwjgl.opengl.GL30C.*;
  */
 class Renderer {
     /** Midnight palette: deep navy surfaces, slightly lighter bars and panels, electric blue for what is chosen. */
-    static final int BACKGROUND = 0xff0a0e17, PANEL = 0xff121a2a, PANEL_HI = 0xff1c2640, GOOD = 0xff4cc38a,
-            BAR = 0xff0d1321, LINE = 0xff26344f, TEXT = 0xffffffff, DIM = 0xff9aa7c0, WARN = 0xfff0b24a,
-            ERROR = 0xffef5b5b, DARK = 0xff070a12, WHITE = 0xffffffff, SHADE = 0xc0070a12, CHIP = 0xff26324d,
+    static final int GOOD = 0xff4cc38a, TEXT = 0xffffffff, WARN = 0xfff0b24a, ERROR = 0xffef5b5b, WHITE = 0xffffffff,
             BLUE = 0xff5b8fd6;
-    /** The theme colours (see {@link Appearance}); the player can change them. */
-    static int ACCENT = 0xff2563eb, ACCENT_HI = 0xff4d8dff, ACCENT_DARK = 0xff1e3a8a, BACKGROUND_TOP = 0xff0f1626,
+    /** The theme colours (see {@link Appearance}); the surfaces are tinted too, so a theme changes the whole interface. */
+    static int BACKGROUND = 0xff0a0e17, BACKGROUND_TOP = 0xff0f1626, PANEL = 0xff121a2a, PANEL_HI = 0xff1c2640,
+            BAR = 0xff0d1321, LINE = 0xff26344f, DIM = 0xff9aa7c0, DARK = 0xff070a12, SHADE = 0xc0070a12,
+            CHIP = 0xff26324d, ACCENT = 0xff2563eb, ACCENT_HI = 0xff4d8dff, ACCENT_DARK = 0xff1e3a8a,
             SPARK = 0xff6fe3ff;
     /** Cells of the generated icon atlas: a disc for rounded corners and the four face buttons. */
     private static final int DISC = 0, RING = 1, CROSS = 2, TRIANGLE = 3, SQUARE = 4, OUTLINE = 5, CUTOUT = 6, ICON_CELLS = 7,
@@ -131,7 +131,7 @@ class Renderer {
         if (vertices.remaining() < 24) flush();
         float red = ((color >> 16) & 255) / 255f, green = ((color >> 8) & 255) / 255f, blue = (color & 255) / 255f,
                 alpha = ((color >>> 24) & 255) / 255f;
-        float[][] corners = {{x1, y1}, {x2, y2}, {x3, y3}};
+        float[][] corners = {{x1 + tx, y1 + ty}, {x2 + tx, y2 + ty}, {x3 + tx, y3 + ty}};
         for (float[] p : corners)
             vertices.put(p[0]).put(p[1]).put(0.5f).put(0.5f).put(red).put(green).put(blue).put(alpha);
         vertexCount += 3;
@@ -204,6 +204,8 @@ class Renderer {
 
     /** Draws only inside the rectangle until {@link #unclip}; clips do not nest. */
     void clip(float x, float y, float w, float h) {
+        x += tx;
+        y += ty;
         flush();
         glEnable(GL_SCISSOR_TEST);
         int left = Math.max(0, (int) Math.floor(x)), top = Math.max(0, (int) Math.floor(y));
@@ -545,7 +547,17 @@ class Renderer {
         }
     }
 
+    /** Everything drawn from now on is moved by this much (menu animations); see {@link #shift}. */
+    float tx, ty;
+
+    void shift(float dx, float dy) {
+        tx += dx;
+        ty += dy;
+    }
+
     private void quad(float x, float y, float w, float h, float u0, float v0, float u1, float v1, int color) {
+        x += tx;
+        y += ty;
         if (vertices.remaining() < 48) flush();
         float r = ((color >> 16) & 255) / 255f, g = ((color >> 8) & 255) / 255f, b = (color & 255) / 255f,
                 a = ((color >>> 24) & 255) / 255f;
