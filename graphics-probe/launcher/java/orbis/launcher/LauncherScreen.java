@@ -35,7 +35,7 @@ import static org.lwjgl.glfw.GLFW.*;
  * results are applied on this, the GL thread.
  */
 class LauncherScreen {
-    private enum Page { INSTANCES, MODS, ACCOUNTS, SETTINGS, BROWSE, PROJECT, VERSIONS, CREATE, FILES, EDIT, LOOK }
+    private enum Page { INSTANCES, MODS, ACCOUNTS, SETTINGS, BROWSE, PROJECT, VERSIONS, CREATE, FILES, EDIT, LOOK, CONSOLE }
     private enum Tab { DESCRIPTION, GALLERY, VERSIONS }
     private enum Zone { ACTIONS, TABS, CONTENT }
     private enum Focus { LIST, DETAIL }
@@ -160,6 +160,12 @@ class LauncherScreen {
     private TextFile text;
     private Path textPath;
     private boolean textDirty, discardArmed;
+    /** The console page: which log, its lines, the filter, and whether it follows new lines at the bottom. */
+    private int consoleSource, consoleLastSelected = -1;
+    private List<String> consoleAll = List.of(), consoleShown = List.of();
+    private boolean consoleErrorsOnly, consoleFollow = true;
+    private String consoleStamp = "";
+    private long consoleChecked;
     private boolean removeConfirmed;
     private ModrinthClient.Hit chosen;
     private ModInstaller.Plan plan;
@@ -758,10 +764,14 @@ class LauncherScreen {
                 else if (page == Page.FILES) askDelete();
                 else if (page == Page.EDIT) deleteLine();
             }
-            case ALT -> { if (page == Page.EDIT) insertLine(); }
+            case ALT -> {
+                if (page == Page.EDIT) insertLine();
+                else if (page == Page.CONSOLE) { consoleErrorsOnly = !consoleErrorsOnly; loadConsole(true); }
+            }
             case MENU -> {
                 if (page == Page.BROWSE) beginEdit(Field.SEARCH, event.source());
                 else if (page == Page.EDIT) saveText();
+                else if (page == Page.CONSOLE) loadConsole(true);
             }
             default -> { }
         }
@@ -779,6 +789,7 @@ class LauncherScreen {
             case FILES -> files == null ? 0 : fileRows.size() + (files.atRoot() ? 0 : 1);
             case EDIT -> text == null ? 0 : text.lines.size();
             case LOOK -> LOOK_ROWS;
+            case CONSOLE -> consoleShown.size();
             case BROWSE -> browseRows();
             case PROJECT -> 1;
         };
@@ -830,7 +841,7 @@ class LauncherScreen {
             case FILES -> filesConfirm();
             case EDIT -> { if (text != null && selected < text.lines.size()) beginEdit(Field.FILE_LINE, source); }
             case LOOK -> {
-                if (selected == 4) { Appearance.reset(); saveLook(); setStatus("Appearance reset.", GOOD); }
+                if (selected == 5) { Appearance.reset(); saveLook(); setStatus("Appearance reset.", GOOD); }
                 else lookAdjust(+1);
             }
             case MODS -> {
@@ -861,7 +872,7 @@ class LauncherScreen {
                 go(Page.INSTANCES, -1);
                 if (dirty) setStatus("Unsaved changes - open Instance settings and choose Save", WARN);
             }
-            case ACCOUNTS, LOOK -> go(Page.INSTANCES, -1);
+            case ACCOUNTS, LOOK, CONSOLE -> go(Page.INSTANCES, -1);
             case MODS -> go(Page.INSTANCES, -1);
             case FILES -> {
                 if (files != null && !files.atRoot()) { files.up(); reloadFiles(); selected = 0; scrollers[Page.FILES.ordinal()].reset(); }
@@ -1077,6 +1088,12 @@ class LauncherScreen {
         if (page == Page.VERSIONS && selected == 0) { cycleLoader(direction); return; }
         if (page == Page.CREATE) { selected = (selected + 2 + direction) % 2; return; }
         if (page == Page.LOOK) { lookAdjust(direction); return; }
+        if (page == Page.CONSOLE) {
+            consoleSource = Math.floorMod(consoleSource + direction, CONSOLE_SOURCES.length);
+            consoleFollow = true;
+            loadConsole(true);
+            return;
+        }
         if (page != Page.SETTINGS) return;
         int step = direction * LauncherConfig.STEP_MIB;
         switch (selected) {
@@ -2000,6 +2017,7 @@ class LauncherScreen {
             case FILES -> drawFiles(s);
             case EDIT -> drawEdit(s);
             case LOOK -> drawLook(s);
+            case CONSOLE -> drawConsole(s);
             case BROWSE -> drawBrowse(s);
             case PROJECT -> drawProject(s);
             case VERSIONS -> drawVersions(s);
@@ -2243,13 +2261,13 @@ class LauncherScreen {
     }
 
     /** Mods and settings belong to an instance, so they open from it rather than from a tab. */
-    private static final Page[] SECTIONS = {Page.INSTANCES, Page.ACCOUNTS, Page.LOOK};
-    private static final String[] SECTION_TITLES = {"Instances", "Accounts", "Appearance"};
+    private static final Page[] SECTIONS = {Page.INSTANCES, Page.ACCOUNTS, Page.LOOK, Page.CONSOLE};
+    private static final String[] SECTION_TITLES = {"Instances", "Accounts", "Appearance", "Console"};
 
     private int section() { return sectionOf(page); }
 
     private static int sectionOf(Page p) {
-        return p == Page.ACCOUNTS ? 1 : p == Page.LOOK ? 2 : 0;
+        return p == Page.ACCOUNTS ? 1 : p == Page.LOOK ? 2 : p == Page.CONSOLE ? 3 : 0;
     }
 
     /** The sections as tabs between the shoulder buttons that switch them; clicking one opens it. */
@@ -2311,6 +2329,7 @@ class LauncherScreen {
             case FILES -> "Cross: open or edit   Triangle: delete   Circle: up one folder / back";
             case EDIT -> "Cross: edit line   Square: new line   Triangle: delete line   Start: save   Circle: back";
             case LOOK -> "Left/Right: change   Cross: change / reset   L1/R1: section   Circle: back";
+            case CONSOLE -> "Left/Right: choose log   Square: errors only   Start: refresh   Up/Down: scroll   Circle: back";
             case BROWSE -> "Cross: open   Left/Right: tabs and sort   Start: search   Circle: back";
             case PROJECT -> galleryOpen >= 0 ? "Left/Right: previous / next image   Circle: close"
                     : "Up/Down: buttons, tabs, content   Left/Right: choose   Cross: select   Circle: back";
@@ -2763,7 +2782,7 @@ class LauncherScreen {
 
     // ------------------------------------------------------------------ files, editor and appearance
 
-    private static final int LOOK_ROWS = 5;
+    private static final int LOOK_ROWS = 6;
 
     private void openFiles() {
         try {
@@ -3007,6 +3026,7 @@ class LauncherScreen {
             case 1 -> Appearance.intro = Math.floorMod(Appearance.intro + direction, Appearance.INTRO_MODES.length);
             case 2 -> Appearance.transitions = !Appearance.transitions;
             case 3 -> Appearance.sway = !Appearance.sway;
+            case 4 -> Appearance.quickExit = !Appearance.quickExit;
             default -> { return; }
         }
         Appearance.apply();
@@ -3023,18 +3043,19 @@ class LauncherScreen {
         int count = LOOK_ROWS;
         if (selected >= count) selected = count - 1;
         float x = 120 * s, w = 880 * s, rowH = 78 * s;
-        String[] labels = {"Theme", "Startup animation", "Menu animations", "Header logo motion", "Reset to defaults"};
+        String[] labels = {"Theme", "Startup animation", "Menu animations", "Header logo motion", "Quit game with L3 + R3", "Reset to defaults"};
         scrollList(scrollers[Page.LOOK.ordinal()], count, selected, x, 270 * s, w, 7 * rowH, rowH, (i, y) -> {
             boolean on = i == selected || hovered(x, y, w, rowH - 8 * s);
             r.roundRect(x, y, w, rowH - 8 * s, 12 * s, fill(on, x, y));
             if (on) r.roundRect(x, y + 8 * s, 6 * s, rowH - 8 * s - 16 * s, 3 * s, ACCENT);
             hit(x, y, w, rowH - 8 * s, () -> selected = i, Input.Action.CONFIRM);
-            r.textMiddle(labels[i], x + 30 * s, y, rowH - 8 * s, 3 * s, i == 4 ? ACCENT_HI : TEXT);
+            r.textMiddle(labels[i], x + 30 * s, y, rowH - 8 * s, 3 * s, i == 5 ? ACCENT_HI : TEXT);
             String value = switch (i) {
                 case 0 -> Appearance.current().name();
                 case 1 -> Appearance.INTRO_MODES[Appearance.intro];
                 case 2 -> Appearance.transitions ? "On" : "Off";
                 case 3 -> Appearance.sway ? "Sway" : "Still";
+                case 4 -> Appearance.quickExit ? "On" : "Off";
                 default -> "";
             };
             if (!value.isEmpty()) {
@@ -3058,6 +3079,73 @@ class LauncherScreen {
             else if (hovered(tx, ty, tw, th)) r.roundFrame(tx - 4 * s, ty - 4 * s, tw + 8 * s, th + 8 * s, 20 * s, LINE);
             int index = i;
             hit(tx, ty, tw, th, () -> { Appearance.theme = index; Appearance.apply(); saveLook(); selected = 0; }, Input.Action.ALT);
+        }
+    }
+
+    // ------------------------------------------------------------------ console
+
+    private static final String[] CONSOLE_SOURCES = {"This start (launcher.log)", "Previous start (launcher.log.1)",
+            "Minecraft (logs/latest.log)"};
+
+    private Path consolePath() {
+        return switch (consoleSource) {
+            case 0 -> config.home.resolve("launcher.log");
+            case 1 -> config.home.resolve("launcher.log.1");
+            default -> config.gameDir.resolve("logs").resolve("latest.log");
+        };
+    }
+
+    /** Reads the end of the chosen log; without force, only when the file has changed since the last read. */
+    private void loadConsole(boolean force) {
+        Path file = consolePath();
+        String stamp = consoleSource + ":" + LogTail.stamp(file);
+        if (!force && stamp.equals(consoleStamp)) return;
+        consoleStamp = stamp;
+        try { consoleAll = LogTail.read(file, 3000, 384 * 1024); }
+        catch (IOException failure) { consoleAll = List.of("Cannot read " + file.getFileName() + ": " + failure.getMessage()); }
+        consoleShown = consoleErrorsOnly ? consoleAll.stream().filter(LogTail::important).toList() : consoleAll;
+    }
+
+    private void drawConsole(float s) {
+        long now = System.nanoTime();
+        if (consoleChecked == 0 || now - consoleChecked > 1_000_000_000L) {
+            consoleChecked = now;
+            loadConsole(false);
+        }
+        int count = consoleShown.size();
+        pageTitle("Console", CONSOLE_SOURCES[consoleSource] + (consoleErrorsOnly ? "  |  errors and warnings only" : "")
+                + "  |  " + count + " lines");
+        // Stay on the newest line until the player scrolls up; scrolling back to the end follows again.
+        if (consoleLastSelected >= 0 && selected != consoleLastSelected) consoleFollow = selected >= count - 1;
+        if (consoleFollow && count > 0) selected = count - 1;
+        if (selected >= count) selected = Math.max(0, count - 1);
+        consoleLastSelected = selected;
+        float x = 120 * s, w = 1680 * s, rowH = 34 * s;
+        if (count == 0) r.text(consoleErrorsOnly ? "No errors or warnings in this log." : "Nothing has been logged here yet.",
+                x + 20 * s, 270 * s, 2.6f * s, DIM);
+        scrollList(scrollers[Page.CONSOLE.ordinal()], count, selected, x, 250 * s, w, 12 * rowH, rowH, (i, y) -> {
+            String line = consoleShown.get(i).replace("\t", "    ");
+            if (i == selected) r.roundRect(x, y, w, rowH - 2 * s, 6 * s, PANEL_HI);
+            int color = switch (LogTail.level(line)) {
+                case ERROR -> ERROR;
+                case WARN -> WARN;
+                case LAUNCHER -> ACCENT_HI;
+                case INFO -> i == selected ? TEXT : DIM;
+            };
+            r.textMiddle(r.fit(line.isEmpty() ? " " : line, w - 30 * s, 1.9f * s), x + 16 * s, y, rowH - 2 * s, 1.9f * s, color);
+            hit(x, y, w, rowH - 2 * s, () -> selected = i, Input.Action.CONFIRM);
+        });
+        // The selected line in full, wrapped, for the long ones.
+        float by = 250 * s + 12 * rowH + 18 * s;
+        r.roundRect(x, by, w, 118 * s, 12 * s, PANEL);
+        if (count > 0) {
+            float ty = by + 14 * s;
+            int shown = 0;
+            for (String part : r.wrap(consoleShown.get(selected).replace("\t", "    "), w - 50 * s, 2.2f * s)) {
+                if (shown++ == 3) break;
+                r.text(part, x + 25 * s, ty, 2.2f * s, TEXT);
+                ty += 32 * s;
+            }
         }
     }
 

@@ -728,13 +728,18 @@ final class VersionStore {
         return 0;
     }
 
+    /** Fetches a small file, trying again when the network drops or times out for a moment. */
     static byte[] fetch(String url, long max) throws IOException {
+        return Retry.run(3, 1500, () -> fetchOnce(url, max));
+    }
+
+    private static byte[] fetchOnce(String url, long max) throws IOException {
         URI uri = URI.create(url);
         if (!"https".equals(uri.getScheme())) throw new IOException("Refusing non-HTTPS download " + url);
         HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
         try {
             connection.setRequestProperty("User-Agent", USER_AGENT);
-            connection.setConnectTimeout(15_000);
+            connection.setConnectTimeout(30_000);
             connection.setReadTimeout(60_000);
             int status = connection.getResponseCode();
             if (status != 200) throw new IOException("HTTP " + status + " from " + uri.getHost());

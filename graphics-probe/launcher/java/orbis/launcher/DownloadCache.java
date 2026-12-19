@@ -137,7 +137,7 @@ final class DownloadCache {
     /** Connection seam lets host tests exercise real range headers on a loopback server. */
     static Response connection(HttpURLConnection connection, long offset) throws IOException {
         String protocol = connection.getURL().getProtocol();
-        connection.setConnectTimeout(15000); connection.setReadTimeout(60000);
+        connection.setConnectTimeout(30000); connection.setReadTimeout(60000);
         connection.setRequestProperty("User-Agent", "CyreneLauncher/PS4");
         connection.setRequestProperty("Accept-Encoding", "identity");
         if (offset > 0) connection.setRequestProperty("Range", "bytes=" + offset + "-");

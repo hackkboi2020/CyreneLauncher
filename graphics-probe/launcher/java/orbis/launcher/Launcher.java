@@ -16,6 +16,13 @@ import java.nio.file.Path;
 public final class Launcher {
     private Launcher() {}
 
+    private static final long STARTED = System.nanoTime();
+
+    /** One line in launcher.log per start-up stage with the seconds since the launcher began: shows where a slow or black start stalls. */
+    static void stage(String what) {
+        System.out.println(String.format(java.util.Locale.ROOT, "launcher: [+%.1fs] %s", (System.nanoTime() - STARTED) / 1e9, what));
+    }
+
     public static void main(String[] args) throws Throwable {
         LauncherConfig config;
         try {
@@ -58,6 +65,7 @@ public final class Launcher {
             }
             LaunchRequest request = new LaunchPreparation(config).consume(installation != null ? null : intent);
             if (request != null) {
+                stage("play requested, checking the account and files");
                 InstanceStore.Instance instance = config.instances.get(request.instanceId());
                 AccountStore accounts = new AccountStore(config.home, config.runnerRoot);
                 AccountStore.Account account = accounts.get(request.accountId());
@@ -68,6 +76,7 @@ public final class Launcher {
                     throw new java.io.IOException("Install and select a Minecraft version before playing");
                 if (version == null && !instance.runtimeProfile().equals(config.metadata.toAbsolutePath().normalize()))
                     throw new java.io.IOException("The instance's Minecraft version is no longer installed");
+                stage("account ready, building the game's arguments");
                 String[] gameArgs = LaunchArguments.build(base.toArray(String[]::new), instance, session, version,
                         config.versions.assets());
                 config.recordPlay(instance);
@@ -134,9 +143,14 @@ public final class Launcher {
     }
 
     static void startGame(String mainClass, String[] args) throws Throwable {
+        stage("loading the game's classes (" + mainClass + ")");
         Class<?> target = LoaderLaunch.mainClass(mainClass);
         if (target.getModule().isNamed()) Thread.currentThread().setContextClassLoader(target.getClassLoader());
         Method main = target.getMethod("main", String[].class);
+        Path home = Path.of(System.getProperty("orbis.launcher.home", "/data/orbis-jdk/launcher"));
+        Appearance.load(home);
+        QuickExitWatch.start(home, Appearance.quickExit, target.getClassLoader());
+        stage("handing over to the game; a black screen from here is the game loading (first client tick is logged when it runs)");
         try {
             main.invoke(null, (Object) args);
         } catch (java.lang.reflect.InvocationTargetException failure) {

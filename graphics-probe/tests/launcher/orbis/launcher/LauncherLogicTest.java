@@ -112,11 +112,20 @@ public final class LauncherLogicTest {
         screen.apply("", List.of(Input.Action.UP, Input.Action.UP, Input.Action.UP, confirm, back));
         screen.apply("", List.of(back));
 
+        // Console: the fourth section reads the launcher log, follows new lines and filters errors.
+        Files.createDirectories(config.home);
+        Files.writeString(config.home.resolve("launcher.log"), "launcher: started\n[ERROR] something broke\nplain line\n");
+        screen.apply("", List.of(Input.Action.NEXT_SECTION, Input.Action.NEXT_SECTION, Input.Action.NEXT_SECTION));
+        screen.apply("", List.of(Input.Action.ALT, Input.Action.MENU, Input.Action.RIGHT, Input.Action.LEFT, Input.Action.UP, down));
+        screen.apply("", List.of(Input.Action.PREV_SECTION));
+        screen.apply("", List.of(Input.Action.NEXT_SECTION));
+        screen.apply("", List.of(Input.Action.BACK));
+
         // Appearance: the third section changes the theme and remembers it.
         screen.apply("", List.of(Input.Action.NEXT_SECTION, Input.Action.NEXT_SECTION, Input.Action.RIGHT));
         check(Appearance.theme == 1 && Renderer.ACCENT == Appearance.THEMES[1].accent(), "the theme changes the colours");
         check(Files.isRegularFile(config.home.resolve("appearance.properties")), "the theme is saved");
-        screen.apply("", List.of(down, down, down, down, confirm));
+        screen.apply("", List.of(down, down, down, down, down, confirm));
         check(Appearance.theme == 0, "reset restores the default theme");
     }
 

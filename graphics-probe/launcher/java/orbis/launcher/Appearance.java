@@ -24,7 +24,7 @@ final class Appearance {
     static final String[] INTRO_MODES = {"Full", "Short", "Off"};
 
     static int theme, intro;
-    static boolean transitions = true, sway = true;
+    static boolean transitions = true, sway = true, quickExit = true;
 
     static Theme current() { return THEMES[theme]; }
 
@@ -69,6 +69,7 @@ final class Appearance {
         intro = 0;
         transitions = true;
         sway = true;
+        quickExit = true;
         apply();
     }
 
@@ -83,6 +84,7 @@ final class Appearance {
         intro = bounded(values.getProperty("intro"), INTRO_MODES.length);
         transitions = !"false".equals(values.getProperty("transitions"));
         sway = !"false".equals(values.getProperty("sway"));
+        quickExit = !"false".equals(values.getProperty("quickexit"));
         apply();
     }
 
@@ -92,6 +94,7 @@ final class Appearance {
         values.setProperty("intro", Integer.toString(intro));
         values.setProperty("transitions", Boolean.toString(transitions));
         values.setProperty("sway", Boolean.toString(sway));
+        values.setProperty("quickexit", Boolean.toString(quickExit));
         Files.createDirectories(home);
         Path temporary = Files.createTempFile(home, "appearance", ".tmp");
         try (OutputStream out = Files.newOutputStream(temporary)) {

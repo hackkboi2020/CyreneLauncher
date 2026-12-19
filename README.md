@@ -63,6 +63,14 @@ After signing in once with a Microsoft account that owns Minecraft: Java Edition
 
 The launcher remembers that this one-time ownership check succeeded, so offline profiles, installs and launches keep working if the sign-in later expires or you sign out; offline profiles are removed only when you remove them. Offline profiles have separate player identities, so worlds can give them different inventories and progress from your Microsoft profile.
 
+### Console, start-up log and quick exit
+
+**Console** (fourth section, L1/R1) shows the end of three logs and follows new lines as they arrive: this start's `launcher.log`, the previous start's `launcher.log.1`, and Minecraft's own `logs/latest.log`. Left/Right chooses the log, Square shows only errors and warnings, Start refreshes, and the selected line is shown in full below the list. Play restarts the application, so the log of a start that ended in a black screen is the *previous start* the next time the launcher opens.
+
+`launcher.log` records each stage of a start with the seconds since the launcher began (account check, arguments, loading the game's classes, hand-over to the game). If the log ends at the hand-over line, what happens next is in Minecraft's own log: choose "Minecraft (logs/latest.log)" in the console, which shows how far the game got (resource reload, shader compilation, errors).
+
+**Quit game with L3 + R3.** Hold both stick clicks for about a second and a half while a game is running, including during a black start-up screen, and the game is asked to stop normally (worlds save); if it has not ended eight seconds later the application is closed. A small thread reads the pad through GLFW's gamepad state, which is experimental on this port, so it protects itself: if the very first read ever ends the process, quick exit turns itself off permanently (delete `quickexit.disabled` in the launcher folder to try again), and any other problem turns it off for that start. It can be switched off in Appearance ("Quit game with L3 + R3") or with `-Dorbis.quickexit=false`. It works in every instance, with or without a mod loader.
+
 ### Files, editor and appearance
 
 **Files** (in the instance menu) browses the selected instance's folder: open folders with Cross, delete a file or folder with Triangle (after a confirmation), and open small text files (txt, json, toml, cfg, properties, yaml and similar) in the line editor. In the editor, Cross edits the selected line with the system keyboard, Square adds a line below, Triangle deletes the line and Start saves; line endings and the final newline are kept, and Circle asks before discarding unsaved changes. Nothing outside the instance folder can be listed or deleted, and links are never followed.
