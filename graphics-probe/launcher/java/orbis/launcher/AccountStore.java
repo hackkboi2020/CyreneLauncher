@@ -90,8 +90,10 @@ final class AccountStore {
         Account account = get(id);
         if (account == null) {
             return new Account("offline_id", "offline", "PS4_Player", "00000000-0000-0000-0000-000000000000");
+        }
         return account;
     }
+
 
     synchronized Account selectDefault(String id) throws IOException {
         Account account = get(id);
