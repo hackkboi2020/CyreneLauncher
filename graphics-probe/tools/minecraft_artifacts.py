@@ -6,6 +6,10 @@ import re
 import shutil
 import tempfile
 import urllib.request
+
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import netretry
 from pathlib import Path
 
 SHA1 = re.compile(r'[0-9a-f]{40}\Z')
@@ -73,7 +77,7 @@ def fetch_verified(url: str, destination: Path, sha1: str, size: int,
             cached.unlink()
         fd, name = tempfile.mkstemp(prefix='.download-', dir=cached.parent)
         try:
-            with os.fdopen(fd, 'wb') as target, urllib.request.urlopen(url, timeout=60) as response:
+            with os.fdopen(fd, 'wb') as target, netretry.urlopen(url, timeout=60) as response:
                 while block := response.read(1024 * 1024):
                     target.write(block)
                 target.flush()

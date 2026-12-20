@@ -13,6 +13,10 @@ import shutil
 import subprocess
 import tempfile
 import urllib.request
+
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import netretry
 import uuid
 from pathlib import Path
 
@@ -399,7 +403,7 @@ def prepare(version: str, output: Path, cache: Path, username: str, *,
     _recover_previous(output, backup, Path(boot_jdk))
     stage = Path(tempfile.mkdtemp(prefix='.' + output.name + '-', dir=output.parent))
     try:
-        with urllib.request.urlopen(manifest_url, timeout=60) as response:
+        with netretry.urlopen(manifest_url, timeout=60) as response:
             versions = json.load(response)['versions']
         declaration = next((v for v in versions if v['id'] == version), None)
         if declaration is None or declaration['sha1'] != metadata_sha1:

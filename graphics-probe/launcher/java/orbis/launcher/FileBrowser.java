@@ -110,6 +110,32 @@ final class FileBrowser {
         if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) dir = root;
     }
 
+    /** A name that is one plain file or folder name: no separators, no dots-only names, not too long. */
+    static boolean validName(String name) {
+        return name != null && !name.isBlank() && name.length() <= 100 && !name.equals(".") && !name.equals("..")
+                && name.chars().noneMatch(c -> c == '/' || c == '\\' || c == 0 || c < 32 || c == ':' || c == '*' || c == '?'
+                || c == '"' || c == '<' || c == '>' || c == '|') && name.equals(name.strip());
+    }
+
+    /** Makes a folder in the folder being browsed. */
+    Path createFolder(String name) throws IOException {
+        if (!validName(name)) throw new IOException("That is not a usable folder name.");
+        Path target = dir.resolve(name);
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException(name + " already exists.");
+        if (!inside(target)) throw new IOException("Only folders inside the instance folder can be made.");
+        return Files.createDirectory(target);
+    }
+
+    /** Renames a file or folder within its own folder. */
+    Path rename(Entry entry, String name) throws IOException {
+        if (!validName(name)) throw new IOException("That is not a usable name.");
+        if (!inside(entry.path())) throw new IOException("Only files inside the instance folder can be renamed.");
+        Path target = entry.path().resolveSibling(name);
+        if (!inside(target)) throw new IOException("That name leaves the instance folder.");
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException(name + " already exists.");
+        return Files.move(entry.path(), target);
+    }
+
     static String size(long bytes) {
         if (bytes < 1024) return bytes + " B";
         if (bytes < 1024 * 1024) return String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0);

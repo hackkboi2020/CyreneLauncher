@@ -150,6 +150,7 @@ jobs:
       - name: Assemble and validate PKG
         env:
           APP_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.CYRENE_RELEASES_TOKEN || github.token }}
         run: orbis-launcher/orbis package --version "$APP_VERSION"
       - name: Export reusable components and checksum release files
         shell: bash

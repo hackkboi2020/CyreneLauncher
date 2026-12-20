@@ -39,6 +39,7 @@ public final class Launcher {
             throw failure;
         }
         keepLog(config.home.resolve("launcher.log"));
+        boolean quickMenu = QuickExitWatch.consumeRequest(config.home);
         String notice = null;
         boolean gameStarted = false;
         try {
@@ -97,6 +98,7 @@ public final class Launcher {
         }
         LauncherScreen screen = new LauncherScreen(config);
         if (notice != null) screen.showLaunchError(notice);
+        if (quickMenu) screen.openQuickMenu();
         screen.run();
     }
 
@@ -150,7 +152,7 @@ public final class Launcher {
         Path home = Path.of(System.getProperty("orbis.launcher.home", "/data/orbis-jdk/launcher"));
         Appearance.load(home);
         QuickExitWatch.start(home, Appearance.quickExit, target.getClassLoader());
-        stage("handing over to the game; a black screen from here is the game loading (first client tick is logged when it runs)");
+        stage("handing over to the game; a black screen from here is the game loading, see its own log in the Console");
         try {
             main.invoke(null, (Object) args);
         } catch (java.lang.reflect.InvocationTargetException failure) {

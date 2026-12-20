@@ -10,6 +10,10 @@ import shutil
 import subprocess
 import tarfile
 import urllib.request
+
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import netretry
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,7 +82,7 @@ def provision(destination, lock_path):
         if not archive.exists():
             partial = archive.with_name(archive.name + '.partial')
             try:
-                urllib.request.urlretrieve(item['url'], partial)
+                netretry.urlretrieve(item['url'], partial)
                 verify(partial, item['sha256'])
                 partial.replace(archive)
             finally:

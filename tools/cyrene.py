@@ -13,6 +13,10 @@ import tarfile
 import tempfile
 import urllib.request
 
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import netretry
+
 ROOT = Path(__file__).resolve().parents[1]
 GP = ROOT / 'graphics-probe'
 APP = ROOT / 'orbis-java-app'
@@ -37,7 +41,7 @@ def fetch(url, path, algorithm, expected):
     if not path.exists():
         temporary = path.with_name(path.name+'.partial')
         try:
-            urllib.request.urlretrieve(url, temporary)
+            netretry.urlretrieve(url, temporary)
             if digest(temporary, algorithm) != expected:
                 raise ValueError('Download hash mismatch: '+url)
             temporary.replace(path)
@@ -207,7 +211,7 @@ def github_request(url, accept='application/vnd.github+json'):
     request=urllib.request.Request(url,headers={'Accept':accept})
     token=os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
     if token:request.add_header('Authorization','Bearer '+token)
-    return urllib.request.urlopen(request)
+    return netretry.urlopen(request)
 
 
 def jdk_versions(args):
@@ -346,7 +350,7 @@ def pin_libraries(args):
         if args.from_dir:
             sums=(args.from_dir/name/'SHA256SUMS').read_text()
         else:
-            with urllib.request.urlopen(f"https://github.com/{item['repository']}/releases/download/{item['tag']}/SHA256SUMS") as response:
+            with netretry.urlopen(f"https://github.com/{item['repository']}/releases/download/{item['tag']}/SHA256SUMS") as response:
                 sums=response.read().decode()
         recorded={entry.lstrip('*'):sha for sha,entry in (line.split() for line in sums.splitlines() if line.strip())}
         if item['asset'] not in recorded:raise ValueError('Release '+item['tag']+' has no '+item['asset'])

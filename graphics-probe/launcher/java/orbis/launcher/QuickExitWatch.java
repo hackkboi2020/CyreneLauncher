@@ -6,9 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * Hold L3 and R3 (both stick clicks) for a moment to leave the game without touching it, even during a black
- * start-up screen. The game is asked to stop normally so the world saves; if it has not ended eight seconds later
- * the application is closed anyway.
+ * Hold L3 and R3 (both stick clicks) for a moment to open the quick menu without touching the game, even during a
+ * black start-up screen. The game is asked to stop normally so the world saves, then the application restarts
+ * into the launcher's quick menu; if the game has not ended eight seconds later the application restarts anyway.
  *
  * <p>A small thread reads the console's pad through GLFW's gamepad state. Because that is experimental on this
  * port it protects itself: the first read leaves a marker file that is removed the moment it returns, so a start
@@ -18,7 +18,11 @@ import java.nio.file.Path;
  */
 final class QuickExitWatch {
     private static final int LEFT_THUMB = 9, RIGHT_THUMB = 10;
-    static final long HOLD_NANOS = 1_500_000_000L;
+    static final long HOLD_NANOS = 1_200_000_000L;
+    static final String REQUEST = "quickmenu.request";
+    private static final long REQUEST_MAX_AGE_MILLIS = 10 * 60 * 1000L;
+    private static volatile Path home;
+    private static boolean hookAdded;
     private static final long POLL_MILLIS = 100, START_DELAY_MILLIS = 3000, CLOSE_AFTER_MILLIS = 8000;
 
     private QuickExitWatch() { }
@@ -56,7 +60,25 @@ final class QuickExitWatch {
         return true;
     }
 
+    /**
+     * True when the last run asked for the quick menu (and the request is recent); the request is used up either
+     * way, so an old one never opens the menu by surprise.
+     */
+    static boolean consumeRequest(Path home) {
+        Path request = home.resolve(REQUEST);
+        try {
+            if (!Files.isRegularFile(request)) return false;
+            long written = Long.parseLong(Files.readString(request).trim());
+            Files.delete(request);
+            return System.currentTimeMillis() - written < REQUEST_MAX_AGE_MILLIS;
+        } catch (IOException | NumberFormatException unreadable) {
+            try { Files.deleteIfExists(request); } catch (IOException ignored) { /* nothing more to do */ }
+            return false;
+        }
+    }
+
     static void start(Path home, boolean enabled, ClassLoader game) {
+        QuickExitWatch.home = home;
         if (!allowed(home, enabled)) return;
         Thread thread = new Thread(() -> watch(home, game), "orbis-quick-exit");
         thread.setDaemon(true);
@@ -91,11 +113,35 @@ final class QuickExitWatch {
         }
     }
 
+    /** Restarts the application into the launcher (a fresh invocation matches no launch request, so the menu opens). */
+    private static void relaunch() {
+        Path home = QuickExitWatch.home;
+        if (home == null || !Files.exists(home.resolve(REQUEST))) return;
+        try {
+            Class<?> platform = Class.forName("orbis.graphics.NativePlatform", true, QuickExitWatch.class.getClassLoader());
+            System.out.println("launcher: restarting into the quick menu");
+            Object result = platform.getMethod("nRelaunchWithIntent", String.class).invoke(null, java.util.UUID.randomUUID().toString());
+            System.out.println("launcher: restart returned " + result);
+        } catch (Throwable failure) {
+            System.err.println("launcher: could not restart into the launcher: " + failure);
+        }
+    }
+
     private static void quit() {
-        System.out.println("launcher: L3 + R3 held, leaving the game");
+        System.out.println("launcher: L3 + R3 held, opening the quick menu");
+        try { Files.writeString(home.resolve(REQUEST), Long.toString(System.currentTimeMillis())); }
+        catch (IOException | RuntimeException unwritten) { System.err.println("launcher: quick menu request not saved: " + unwritten); }
+        synchronized (QuickExitWatch.class) {
+            if (!hookAdded) {
+                hookAdded = true;
+                // However the game ends (it stops, exits itself, or is closed below), the application then restarts.
+                Runtime.getRuntime().addShutdownHook(new Thread(QuickExitWatch::relaunch, "orbis-quick-menu-relaunch"));
+            }
+        }
         new Thread(() -> {
             try { Thread.sleep(CLOSE_AFTER_MILLIS); } catch (InterruptedException ignored) { /* closing anyway */ }
-            System.out.println("launcher: the game did not close, closing the application");
+            System.out.println("launcher: the game did not close, restarting the application");
+            relaunch();
             Runtime.getRuntime().halt(0);
         }, "orbis-quick-exit-close").start();
         // The game's own stop (so worlds save) when it can be found; otherwise a normal exit.

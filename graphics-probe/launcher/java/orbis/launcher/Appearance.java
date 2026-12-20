@@ -23,10 +23,19 @@ final class Appearance {
             new Theme("Ocean", 195, 0xff0891b2, 0xff22b8d8, 0xff155e75, 0xffa8f4ff)};
     static final String[] INTRO_MODES = {"Full", "Short", "Off"};
 
-    static int theme, intro;
+    static int theme, intro, customHue = 200;
     static boolean transitions = true, sway = true, quickExit = true;
 
-    static Theme current() { return THEMES[theme]; }
+    /** The six presets plus one made from a hue the player picks. */
+    static final int THEME_COUNT = THEMES.length + 1;
+
+    static Theme themeAt(int index) {
+        if (index < THEMES.length) return THEMES[index];
+        float h = customHue;
+        return new Theme("Custom", h, hsl(h, 0.78f, 0.45f), hsl(h, 0.85f, 0.58f), hsl(h, 0.70f, 0.30f), hsl(h, 0.90f, 0.82f));
+    }
+
+    static Theme current() { return themeAt(theme); }
 
     /** Colours the interface in the chosen theme: accents and every surface (backgrounds, panels, bars, lines). */
     static void apply() {
@@ -66,6 +75,7 @@ final class Appearance {
 
     static void reset() {
         theme = 0;
+        customHue = 200;
         intro = 0;
         transitions = true;
         sway = true;
@@ -80,7 +90,8 @@ final class Appearance {
         Properties values = new Properties();
         try (InputStream in = Files.newInputStream(file)) { values.load(in); }
         catch (IOException | IllegalArgumentException unreadable) { return; }
-        theme = bounded(values.getProperty("theme"), THEMES.length);
+        theme = bounded(values.getProperty("theme"), THEME_COUNT);
+        customHue = bounded(values.getProperty("hue"), 360);
         intro = bounded(values.getProperty("intro"), INTRO_MODES.length);
         transitions = !"false".equals(values.getProperty("transitions"));
         sway = !"false".equals(values.getProperty("sway"));
@@ -91,6 +102,7 @@ final class Appearance {
     static void save(Path home) throws IOException {
         Properties values = new Properties();
         values.setProperty("theme", Integer.toString(theme));
+        values.setProperty("hue", Integer.toString(customHue));
         values.setProperty("intro", Integer.toString(intro));
         values.setProperty("transitions", Boolean.toString(transitions));
         values.setProperty("sway", Boolean.toString(sway));

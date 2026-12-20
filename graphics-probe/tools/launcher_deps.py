@@ -4,6 +4,10 @@ lock's package, are merged into orbis-launcher.jar."""
 import hashlib
 import json
 import urllib.request
+
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import netretry
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +36,7 @@ def merged():
             path = cache / name
             if not path.is_file():
                 request = urllib.request.Request(item['url'], headers={'User-Agent': 'orbis-launcher-build'})
-                with urllib.request.urlopen(request, timeout=60) as response:
+                with netretry.urlopen(request, timeout=60) as response:
                     data = response.read()
                 if hashlib.sha256(data).hexdigest() != item['sha256']:
                     raise SystemExit(f'{name}: downloaded file does not match its pinned SHA-256')

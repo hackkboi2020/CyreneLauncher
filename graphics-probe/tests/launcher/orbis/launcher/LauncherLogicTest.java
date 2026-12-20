@@ -121,12 +121,34 @@ public final class LauncherLogicTest {
         screen.apply("", List.of(Input.Action.NEXT_SECTION));
         screen.apply("", List.of(Input.Action.BACK));
 
+        // Quick menu: open it (as after L3 + R3), change a game option and a key binding, and go back.
+        Files.writeString(instance.resolve("options.txt"), "renderDistance:12\r\nkey_key.attack:key.mouse.left\r\n");
+        screen.openQuickMenu();
+        screen.apply("", List.of(Input.Action.RIGHT, confirm));                               // Game options
+        screen.apply("", List.of(down, Input.Action.LEFT));                                    // Render distance 12 -> 11
+        check(Files.readString(instance.resolve("options.txt")).contains("renderDistance:11\r\n")
+                && Files.readString(instance.resolve("options.txt")).contains("key_key.attack:key.mouse.left"), "a game option is changed in options.txt");
+        screen.apply("", List.of(Input.Action.UP, Input.Action.RIGHT, confirm));              // preset Quality applied
+        check(Files.readString(instance.resolve("options.txt")).contains("renderDistance:12\r\n")
+                && Files.readString(instance.resolve("options.txt")).contains("graphicsMode:1"), "a preset writes its values");
+        screen.apply("", List.of(Input.Action.BACK));                                          // back to the quick menu
+        screen.apply("", List.of(Input.Action.RIGHT, confirm));                                // Controls
+        screen.apply("", List.of(down, down, down, down, down, down, down, Input.Action.RIGHT));  // Attack: Mouse Left -> next key
+        check(!Files.readString(instance.resolve("options.txt")).contains("key_key.attack:key.mouse.left"), "a key binding changes");
+        screen.apply("", List.of(Input.Action.ALT));                                           // Square: default
+        check(Files.readString(instance.resolve("options.txt")).contains("key_key.attack:key.mouse.left"), "a key binding goes back to its default");
+        screen.apply("", List.of(Input.Action.BACK));
+        screen.apply("", List.of(Input.Action.BACK));                                          // quick menu -> instances
+
         // Appearance: the third section changes the theme and remembers it.
         screen.apply("", List.of(Input.Action.NEXT_SECTION, Input.Action.NEXT_SECTION, Input.Action.RIGHT));
         check(Appearance.theme == 1 && Renderer.ACCENT == Appearance.THEMES[1].accent(), "the theme changes the colours");
         check(Files.isRegularFile(config.home.resolve("appearance.properties")), "the theme is saved");
-        screen.apply("", List.of(down, down, down, down, down, confirm));
-        check(Appearance.theme == 0, "reset restores the default theme");
+        screen.apply("", List.of(down, down, down, down, Input.Action.RIGHT));
+        check(Appearance.theme == Appearance.THEMES.length && Appearance.customHue == 210 && Renderer.ACCENT == Appearance.current().accent(),
+                "the custom colour row picks a hue and selects the custom theme");
+        screen.apply("", List.of(down, down, confirm));
+        check(Appearance.theme == 0 && Appearance.customHue == 200, "reset restores the default theme");
     }
 
     // ------------------------------------------------------------------ versions
@@ -1262,6 +1284,8 @@ public final class LauncherLogicTest {
     }
 
     private static long listCount(Path dir) throws IOException {
+        // The Files page can legitimately delete the whole folder in the random steps.
+        if (!Files.isDirectory(dir)) return 0;
         try (var s = Files.list(dir)) { return s.count(); }
     }
 

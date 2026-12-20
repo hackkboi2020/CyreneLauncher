@@ -103,6 +103,63 @@ public final class FileBrowserTest {
         rejected(() -> Retry.run(3, 1, () -> { calls[0]++; throw new IOException("HTTP 404"); }), "other failures are final");
         check(calls[0] == 1, "no retry for a real error");
 
+        // options.txt: one value changes, everything else (order, other lines, line endings) stays.
+        Path optionsPath = root.resolve("options-test/options.txt");
+        check(OptionsFile.read(optionsPath).get("renderDistance") == null, "a missing options file is empty");
+        Files.createDirectories(optionsPath.getParent());
+        Files.writeString(optionsPath, "version:3465\r\nrenderDistance:12\r\nfancyGraphics:true\r\nkey_key.attack:key.mouse.left\r\n");
+        OptionsFile optionsFile = OptionsFile.read(optionsPath);
+        check("12".equals(optionsFile.get("renderDistance")) && optionsFile.get("nope") == null, "values are read");
+        optionsFile.set("renderDistance", "6");
+        optionsFile.set("maxFps", "60");
+        optionsFile.write(optionsPath);
+        check(Files.readString(optionsPath).equals("version:3465\r\nrenderDistance:6\r\nfancyGraphics:true\r\nkey_key.attack:key.mouse.left\r\nmaxFps:60\r\n"),
+                "a change keeps the other lines, their order and CRLF; a new key is added at the end");
+        check(!"render".equals(OptionsFile.read(optionsPath).get("render")), "a key is matched whole, not by prefix");
+        try { optionsFile.set("bad:key", "1"); throw new AssertionError("a colon in a key is refused"); } catch (IllegalArgumentException expected) { /* fine */ }
+        try (var listing = Files.list(optionsPath.getParent())) {
+            check(listing.noneMatch(p -> p.getFileName().toString().startsWith(".options-")), "saving leaves no temporary file");
+        }
+
+        GameOptions.Option render = GameOptions.ALL[0], fps = GameOptions.ALL[2], vsync = GameOptions.ALL[3], fov = null, mouse = null, entity = null;
+        for (GameOptions.Option o : GameOptions.ALL) { if (o.key().equals("fov")) fov = o; if (o.key().equals("mouseSensitivity")) mouse = o; if (o.key().equals("entityDistanceScaling")) entity = o; }
+        check(GameOptions.change(render, "12", -1).equals("11") && GameOptions.change(render, "32", 1).equals("32")
+                && GameOptions.change(render, "2", -1).equals("2") && GameOptions.change(render, null, 1).equals("13"), "integers step within limits");
+        check(GameOptions.change(fps, "260", 1).equals("30") && GameOptions.change(fps, "30", -1).equals("260")
+                && GameOptions.display(fps, "260").equals("Unlimited"), "choices wrap around");
+        check(GameOptions.change(vsync, "true", 1).equals("false") && GameOptions.display(vsync, null).equals("On"), "booleans flip");
+        check(GameOptions.display(fov, "0.0").equals("70\u00b0") && GameOptions.display(fov, "1.0").equals("110\u00b0")
+                && GameOptions.change(fov, "0.0", 1).equals("0.125") && GameOptions.change(fov, "1.0", 1).equals("1.0"), "field of view is stored as a fraction");
+        check(GameOptions.display(mouse, "0.5").equals("100%") && GameOptions.change(mouse, "0.5", 1).equals("0.525")
+                && GameOptions.display(entity, "1.0").equals("100%") && GameOptions.change(entity, "0.5", -1).equals("0.5"), "percentages");
+        for (GameOptions.Preset preset : GameOptions.PRESETS) {
+            for (var entry : preset.values().entrySet()) {
+                GameOptions.Option option = java.util.Arrays.stream(GameOptions.ALL).filter(o -> o.key().equals(entry.getKey())).findFirst().orElseThrow();
+                check(GameOptions.display(option, entry.getValue()) != null && !GameOptions.display(option, entry.getValue()).isEmpty(),
+                        "preset " + preset.name() + " sets a value the page can show for " + entry.getKey());
+            }
+        }
+
+        // Key bindings.
+        Path keysPath = root.resolve("keys-test/options.txt");
+        Files.createDirectories(keysPath.getParent());
+        Files.writeString(keysPath, "key_key.attack:key.keyboard.g\nkey_key.use:key.keyboard.g\nkey_key.jump:key.keyboard.space:SHIFT\n");
+        OptionsFile bindings = OptionsFile.read(keysPath);
+        KeyBindings.Action attack = KeyBindings.ACTIONS.stream().filter(a -> a.id().equals("key.attack")).findFirst().orElseThrow();
+        KeyBindings.Action jump = KeyBindings.ACTIONS.stream().filter(a -> a.id().equals("key.jump")).findFirst().orElseThrow();
+        KeyBindings.Action sneak = KeyBindings.ACTIONS.stream().filter(a -> a.id().equals("key.sneak")).findFirst().orElseThrow();
+        check(KeyBindings.current(bindings, attack).equals("key.keyboard.g") && KeyBindings.current(bindings, sneak).equals("key.keyboard.left.shift"),
+                "a binding is read, and the default is used when the file has none");
+        check(KeyBindings.current(bindings, jump).equals("key.keyboard.space"), "a modifier after the key is ignored when reading");
+        check(KeyBindings.conflicts(bindings, attack).size() == 1 && KeyBindings.conflicts(bindings, attack).get(0).id().equals("key.use"), "two actions on one key conflict");
+        check(KeyBindings.friendly("key.keyboard.left.shift").equals("Left Shift") && KeyBindings.friendly("key.mouse.left").equals("Mouse Left")
+                && KeyBindings.friendly("key.keyboard.w").equals("W") && KeyBindings.friendly(KeyBindings.UNBOUND).equals("Not set")
+                && KeyBindings.friendly("key.keyboard.f5").equals("F5"), "friendly key names");
+        check(KeyBindings.step("key.keyboard.a", 1).equals("key.keyboard.b") && KeyBindings.step("key.keyboard.a", -1).equals(KeyBindings.UNBOUND)
+                && KeyBindings.step(KeyBindings.UNBOUND, 1).equals("key.keyboard.a") && KeyBindings.step("nonsense", 1).equals("key.keyboard.b"), "the picker wraps around");
+        check(KeyBindings.ACTIONS.stream().map(KeyBindings.Action::id).distinct().count() == KeyBindings.ACTIONS.size()
+                && KeyBindings.ACTIONS.stream().allMatch(a -> KeyBindings.KEYS.contains(a.fallback())), "every default key can be picked");
+
         // Quick exit: the hold must be unbroken, and a marker from a read that never returned turns it off for good.
         QuickExitWatch.Hold hold = new QuickExitWatch.Hold(1_000L);
         check(!hold.update(true, 100) && !hold.update(true, 600) && hold.update(true, 1_200), "held long enough");
@@ -115,6 +172,30 @@ public final class FileBrowserTest {
         check(!QuickExitWatch.allowed(quickHome, true), "and it stays off");
         Files.delete(quickHome.resolve("quickexit.disabled"));
         check(QuickExitWatch.allowed(quickHome, true), "deleting the marker allows it again");
+
+        // The quick menu request is used once and only while fresh.
+        Path requestHome = Files.createDirectories(root.resolve("request"));
+        check(!QuickExitWatch.consumeRequest(requestHome), "no request, no menu");
+        Files.writeString(requestHome.resolve(QuickExitWatch.REQUEST), Long.toString(System.currentTimeMillis()));
+        check(QuickExitWatch.consumeRequest(requestHome) && !QuickExitWatch.consumeRequest(requestHome), "a fresh request opens the menu once");
+        Files.writeString(requestHome.resolve(QuickExitWatch.REQUEST), Long.toString(System.currentTimeMillis() - 3_600_000L));
+        check(!QuickExitWatch.consumeRequest(requestHome) && !Files.exists(requestHome.resolve(QuickExitWatch.REQUEST)), "an old request is discarded");
+        Files.writeString(requestHome.resolve(QuickExitWatch.REQUEST), "junk");
+        check(!QuickExitWatch.consumeRequest(requestHome) && !Files.exists(requestHome.resolve(QuickExitWatch.REQUEST)), "a damaged request is discarded");
+
+        // New folders and renames stay inside the instance folder and refuse bad names.
+        FileBrowser editor = new FileBrowser(game);
+        editor.createFolder("screenshots");
+        check(Files.isDirectory(game.resolve("screenshots")), "a folder is made");
+        rejected(() -> editor.createFolder("screenshots"), "an existing name is refused");
+        for (String bad : new String[]{"", " ", "..", ".", "a/b", "a\\b", "x:y", "a*", " padded", "nul\u0000"}) rejected(() -> editor.createFolder(bad), "bad name '" + bad + "'");
+        FileBrowser.Entry made = editor.list().stream().filter(e -> e.name().equals("screenshots")).findFirst().orElseThrow();
+        editor.rename(made, "shots");
+        check(Files.isDirectory(game.resolve("shots")) && !Files.exists(game.resolve("screenshots")), "a rename moves it");
+        FileBrowser.Entry shots = editor.list().stream().filter(e -> e.name().equals("shots")).findFirst().orElseThrow();
+        rejected(() -> editor.rename(shots, "../escaped"), "a rename cannot leave the folder");
+        rejected(() -> editor.rename(shots, "options.txt"), "a rename cannot replace a file");
+        check(Files.isDirectory(game.resolve("shots")), "a refused rename changes nothing");
 
         // Appearance round-trips and tolerates a damaged file.
         Path home = root.resolve("home");
