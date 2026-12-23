@@ -69,13 +69,11 @@ The launcher remembers that this one-time ownership check succeeded, so offline 
 
 `launcher.log` records each stage of a start with the seconds since the launcher began (account check, arguments, loading the game's classes, hand-over to the game). If the log ends at the hand-over line, what happens next is in Minecraft's own log: choose "Minecraft (logs/latest.log)" in the console, which shows how far the game got (resource reload, shader compilation, errors).
 
-**Quick menu (L3 + R3).** Hold both stick clicks for about a second while a game is running, including during a black start-up screen. The game is asked to stop normally (worlds save), then the application restarts straight into the launcher's **Quick** section, a grid with: Resume game, Game options, Controls, Console, Files, Instance settings, Appearance and Quit. If the game has not ended eight seconds later the application restarts anyway. It works in every instance, with or without a mod loader.
+**Quick menu (L3 + R3).** Hold both stick clicks for about a second while a game is running, including during a black start-up screen. The game is asked to stop normally (worlds save), then the application restarts straight into the launcher's **Quick** section, a grid with: Resume game, Game options, Mods, Console, Files, Instance settings, Appearance and Quit. If the game has not ended eight seconds later the application restarts anyway. It works in every instance, with or without a mod loader.
 
 A small thread reads the pad through GLFW's gamepad state, which is experimental on this port, so it protects itself: if the very first read ever ends the process, it turns itself off permanently (delete `quickexit.disabled` in the launcher folder to try again), and any other problem turns it off for that start. Switch it off in Appearance ("Quick menu with L3 + R3") or with `-Dorbis.quickexit=false`. The Quick section can also be opened any time with L1/R1.
 
 **Game options** edits the instance's `options.txt` without touching the other lines: render distance, simulation distance, framerate, VSync, graphics, particles, entity distance, biome blend, field of view, interface size, look sensitivity, view bobbing, toggle sprint/sneak and auto jump, plus three presets (Performance, Balanced, Quality). Changes are saved immediately; Square restores Minecraft's default for the selected option.
-
-**Controls** edits Minecraft's key bindings in the same file: pick a key with Left/Right, Square restores the default, Triangle clears it, and two actions on the same key are flagged. These are the keyboard and mouse keys the game listens for; how the controller reaches them is set by the console runtime.
 
 ### Files, editor and appearance
 
@@ -238,3 +236,9 @@ Share logs as text where possible. Remove personal information or tokens before 
 ## For developers
 
 See the [build and release guide](docs/BUILDING.md) for local builds, GitHub Actions, and component releases. [Repository ownership](REPOSITORIES.md) and [package layout](PACKAGING.md) cover the integration details.
+
+### Java version and instance folders
+
+**Java version** (Instance settings) chooses which Java an instance runs on: Auto uses the oldest runtime the game accepts, or pick a newer one; it is downloaded when you press Play and saved per instance. Some loaders need modules a runtime was built without; for example NeoForge's Mixin needs `java.instrument`, and a start that fails for that reason now says so instead of showing a Java stack trace.
+
+**Instance folders.** Each instance lives in a folder named by an opaque id (`instances/<id>/`). The launcher keeps `instances/INSTANCES.txt` (folder = name, plus where the game files are) and puts a `NAME - <name>.txt` marker inside each folder, refreshed whenever instances change, so the folders are readable when browsing the console's files. The ids themselves stay, because the launcher's records and crash recovery depend on them.

@@ -16,6 +16,23 @@ import java.nio.file.Path;
 public final class Launcher {
     private Launcher() {}
 
+    /**
+     * The message for a failed start. A loader asking for a Java module the runtime was built without (NeoForge's
+     * Mixin wants java.instrument) is explained in plain words; anything else keeps its own message.
+     */
+    static String explain(Throwable failed) {
+        Throwable cause = failed;
+        for (int depth = 0; cause != null && depth < 10; depth++, cause = cause.getCause()) {
+            if (cause instanceof java.lang.module.FindException) {
+                java.util.regex.Matcher missing = java.util.regex.Pattern
+                        .compile("Module (\\S+) not found, required by (\\S+)").matcher(String.valueOf(cause.getMessage()));
+                if (missing.find()) return "this Java has no " + missing.group(1) + " module, which " + missing.group(2)
+                        + " needs. Choose another Java in Instance settings, or use Fabric or Quilt (see the Console).";
+            }
+        }
+        return failed.getMessage();
+    }
+
     private static final long STARTED = System.nanoTime();
 
     /** One line in launcher.log per start-up stage with the seconds since the launcher began: shows where a slow or black start stalls. */
@@ -91,7 +108,7 @@ public final class Launcher {
             try { new LaunchPreparation(config).rollback(); }
             catch (java.io.IOException recovery) { System.err.println("launcher: runner settings need recovery"); }
             // Authentication errors are sanitized by its backend. Never print arguments or tokens.
-            notice = "Cannot start: " + failed.getMessage();
+            notice = "Cannot start: " + explain(failed);
             System.err.println("launcher: launch preparation failed");
             // Past authentication: the game's own failure, whose causes name what went wrong.
             if (gameStarted) failed.printStackTrace();

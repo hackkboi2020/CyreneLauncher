@@ -140,25 +140,42 @@ public final class FileBrowserTest {
             }
         }
 
-        // Key bindings.
-        Path keysPath = root.resolve("keys-test/options.txt");
-        Files.createDirectories(keysPath.getParent());
-        Files.writeString(keysPath, "key_key.attack:key.keyboard.g\nkey_key.use:key.keyboard.g\nkey_key.jump:key.keyboard.space:SHIFT\n");
-        OptionsFile bindings = OptionsFile.read(keysPath);
-        KeyBindings.Action attack = KeyBindings.ACTIONS.stream().filter(a -> a.id().equals("key.attack")).findFirst().orElseThrow();
-        KeyBindings.Action jump = KeyBindings.ACTIONS.stream().filter(a -> a.id().equals("key.jump")).findFirst().orElseThrow();
-        KeyBindings.Action sneak = KeyBindings.ACTIONS.stream().filter(a -> a.id().equals("key.sneak")).findFirst().orElseThrow();
-        check(KeyBindings.current(bindings, attack).equals("key.keyboard.g") && KeyBindings.current(bindings, sneak).equals("key.keyboard.left.shift"),
-                "a binding is read, and the default is used when the file has none");
-        check(KeyBindings.current(bindings, jump).equals("key.keyboard.space"), "a modifier after the key is ignored when reading");
-        check(KeyBindings.conflicts(bindings, attack).size() == 1 && KeyBindings.conflicts(bindings, attack).get(0).id().equals("key.use"), "two actions on one key conflict");
-        check(KeyBindings.friendly("key.keyboard.left.shift").equals("Left Shift") && KeyBindings.friendly("key.mouse.left").equals("Mouse Left")
-                && KeyBindings.friendly("key.keyboard.w").equals("W") && KeyBindings.friendly(KeyBindings.UNBOUND).equals("Not set")
-                && KeyBindings.friendly("key.keyboard.f5").equals("F5"), "friendly key names");
-        check(KeyBindings.step("key.keyboard.a", 1).equals("key.keyboard.b") && KeyBindings.step("key.keyboard.a", -1).equals(KeyBindings.UNBOUND)
-                && KeyBindings.step(KeyBindings.UNBOUND, 1).equals("key.keyboard.a") && KeyBindings.step("nonsense", 1).equals("key.keyboard.b"), "the picker wraps around");
-        check(KeyBindings.ACTIONS.stream().map(KeyBindings.Action::id).distinct().count() == KeyBindings.ACTIONS.size()
-                && KeyBindings.ACTIONS.stream().allMatch(a -> KeyBindings.KEYS.contains(a.fallback())), "every default key can be picked");
+        // Java choice: Auto, or a version at least what the game needs; a stale choice counts as Auto.
+        Path javaHome = Files.createDirectories(root.resolve("java"));
+        check(JavaChoice.get(javaHome, "a") == 0 && JavaChoice.options(21).equals(List.of(0, 21, 25)) && JavaChoice.options(17).equals(List.of(0, 17, 21, 25))
+                && JavaChoice.options(25).equals(List.of(0, 25)), "the offered versions are the ones the game accepts");
+        check(JavaChoice.step(0, 21, 1) == 21 && JavaChoice.step(21, 21, 1) == 25 && JavaChoice.step(25, 21, 1) == 0 && JavaChoice.step(0, 21, -1) == 25
+                && JavaChoice.step(17, 21, 1) == 21, "stepping wraps through Auto and ignores a version below the game's need");
+        JavaChoice.set(javaHome, "a", 25);
+        JavaChoice.set(javaHome, "b", 21);
+        check(JavaChoice.get(javaHome, "a") == 25 && JavaChoice.get(javaHome, "b") == 21 && JavaChoice.get(javaHome, "c") == 0, "choices are kept per instance");
+        JavaChoice.set(javaHome, "a", 0);
+        check(JavaChoice.get(javaHome, "a") == 0 && JavaChoice.get(javaHome, "b") == 21, "Auto removes the choice");
+        check(JavaChoice.effective(0, 21) == 21 && JavaChoice.effective(25, 21) == 25 && JavaChoice.effective(17, 21) == 21, "the Java used is never below what the game needs");
+        check(JavaChoice.label(0, 21).equals("Auto (Java 21)") && JavaChoice.label(25, 21).equals("Java 25"), "labels");
+
+        // A loader asking for a module the Java was built without is explained.
+        check(Launcher.explain(new java.lang.module.FindException("Module java.instrument not found, required by org.spongepowered.mixin"))
+                .startsWith("this Java has no java.instrument module, which org.spongepowered.mixin needs."), "a missing module is explained");
+        check(Launcher.explain(new RuntimeException("outer", new java.lang.module.FindException("Module jdk.unsupported not found, required by x.y")))
+                .contains("jdk.unsupported"), "also when wrapped");
+        check(Launcher.explain(new IOException("plain")).equals("plain"), "other failures keep their message");
+
+        // The instance folders get a readable index and a name marker, kept up to date.
+        Path storeHome = Files.createDirectories(root.resolve("store-home"));
+        InstanceStore store = new InstanceStore(storeHome, root.resolve("imported"), root.resolve("profile"), root.resolve("versions"), 1024, 1536);
+        store.load();
+        InstanceStore.Instance first = store.list().get(0);
+        String index = Files.readString(storeHome.resolve("instances/INSTANCES.txt"));
+        check(index.contains(first.id() + " = Existing Minecraft") && index.contains("(selected)"), "the index lists the folder and the name");
+        check(Files.exists(storeHome.resolve("instances").resolve(first.id()).resolve("NAME - Existing Minecraft.txt")), "each folder has a name marker");
+        store.rename(first.id(), "My Pack");
+        check(Files.readString(storeHome.resolve("instances/INSTANCES.txt")).contains(first.id() + " = My Pack")
+                && Files.exists(storeHome.resolve("instances").resolve(first.id()).resolve("NAME - My Pack.txt"))
+                && !Files.exists(storeHome.resolve("instances").resolve(first.id()).resolve("NAME - Existing Minecraft.txt")),
+                "a rename updates the index and replaces the marker");
+        check(new InstanceStore(storeHome, root.resolve("imported"), root.resolve("profile"), root.resolve("versions"), 1024, 1536).load().size() == 1,
+                "the index files do not disturb loading the instances");
 
         // Quick exit: the hold must be unbroken, and a marker from a read that never returned turns it off for good.
         QuickExitWatch.Hold hold = new QuickExitWatch.Hold(1_000L);

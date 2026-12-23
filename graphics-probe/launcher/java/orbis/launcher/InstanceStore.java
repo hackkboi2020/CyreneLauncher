@@ -476,6 +476,7 @@ final class InstanceStore {
     }
 
     private void writeSelection() throws IOException {
+        writeIndex();
         JsonObject o = new JsonObject();
         o.addProperty("schema", SCHEMA);
         o.addProperty("id", selectedId);
@@ -512,7 +513,40 @@ final class InstanceStore {
     }
 
     private synchronized void replace(Instance old, Instance value) { instances.set(instances.indexOf(old), value); sort(); }
-    private void sort() { instances.sort(Comparator.comparing(Instance::name, String.CASE_INSENSITIVE_ORDER)); }
+    private void sort() {
+        instances.sort(Comparator.comparing(Instance::name, String.CASE_INSENSITIVE_ORDER));
+        writeIndex();
+    }
+
+    /**
+     * Folders are named by opaque ids, which tells nothing when browsing the console's files. This keeps a list
+     * (INSTANCES.txt) and a "NAME - ...txt" marker in each instance folder saying which is which. Best effort:
+     * the instances never depend on these files.
+     */
+    private void writeIndex() {
+        try {
+            List<Instance> snapshot;
+            String selected;
+            synchronized (this) { snapshot = List.copyOf(instances); selected = selectedId; }
+            StringBuilder text = new StringBuilder("Instance folders in this directory (folder = name)\n\n");
+            for (Instance value : snapshot) {
+                text.append(value.id()).append(" = ").append(value.name()).append(value.id().equals(selected) ? "   (selected)" : "")
+                        .append("\n    game files: ").append(value.gameDir()).append("\n");
+            }
+            Files.writeString(root.resolve("INSTANCES.txt"), text.toString(), StandardCharsets.UTF_8);
+            for (Instance value : snapshot) {
+                Path dir = recordDir(value.id());
+                if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) continue;
+                try (DirectoryStream<Path> old = Files.newDirectoryStream(dir, "NAME - *.txt")) {
+                    for (Path marker : old) Files.deleteIfExists(marker);
+                }
+                String safe = value.name().replaceAll("[^\\p{L}\\p{N} ._()-]", "_");
+                Files.writeString(dir.resolve("NAME - " + safe + ".txt"), value.name() + "\n", StandardCharsets.UTF_8);
+            }
+        } catch (IOException | RuntimeException unwritten) {
+            System.err.println("launcher: could not write the instance index: " + unwritten);
+        }
+    }
     private Instance find(String id) { return instances.stream().filter(x -> x.id().equals(id)).findFirst().orElse(null); }
     private Instance require(String id) throws IOException {
         Instance value = find(id);

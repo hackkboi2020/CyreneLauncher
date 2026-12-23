@@ -23,7 +23,7 @@ final class QuickExitWatch {
     private static final long REQUEST_MAX_AGE_MILLIS = 10 * 60 * 1000L;
     private static volatile Path home;
     private static boolean hookAdded;
-    private static final long POLL_MILLIS = 100, START_DELAY_MILLIS = 3000, CLOSE_AFTER_MILLIS = 8000;
+    private static final long POLL_MILLIS = 100, START_DELAY_MILLIS = 3000, CLOSE_AFTER_MILLIS = 8000, GLFW_WAIT_MILLIS = 90_000;
 
     private QuickExitWatch() { }
 
@@ -85,12 +85,36 @@ final class QuickExitWatch {
         thread.start();
     }
 
+    /**
+     * GLFW as the game sees it. Loaders that keep LWJGL in their own module layer (NeoForge) do not show it to the
+     * class loader the launcher started from, but the game's threads carry the right loader as their context loader.
+     */
+    static Class<?> findGlfw(ClassLoader preferred) {
+        java.util.Set<ClassLoader> tried = new java.util.LinkedHashSet<>();
+        tried.add(preferred);
+        tried.add(Thread.currentThread().getContextClassLoader());
+        tried.add(ClassLoader.getSystemClassLoader());
+        try { for (Thread thread : Thread.getAllStackTraces().keySet()) tried.add(thread.getContextClassLoader()); }
+        catch (SecurityException hidden) { /* the first three are what is left */ }
+        for (ClassLoader candidate : tried) {
+            if (candidate == null) continue;
+            try { return Class.forName("org.lwjgl.glfw.GLFW", true, candidate); }
+            catch (ClassNotFoundException | LinkageError notHere) { /* try the next loader */ }
+        }
+        return null;
+    }
+
     private static void watch(Path home, ClassLoader loader) {
         Path pending = home.resolve("quickexit.pending");
         try {
             Thread.sleep(START_DELAY_MILLIS); // the game sets up its window and controller first
-            Class<?> glfw = Class.forName("org.lwjgl.glfw.GLFW", true, loader);
-            Class<?> stateClass = Class.forName("org.lwjgl.glfw.GLFWGamepadState", true, loader);
+            Class<?> glfw = null;
+            for (long waited = 0; glfw == null && waited <= GLFW_WAIT_MILLIS; waited += 1000) {
+                glfw = findGlfw(loader);
+                if (glfw == null) Thread.sleep(1000);
+            }
+            if (glfw == null) throw new ClassNotFoundException("org.lwjgl.glfw.GLFW is not visible to the launcher");
+            Class<?> stateClass = Class.forName("org.lwjgl.glfw.GLFWGamepadState", true, glfw.getClassLoader());
             Method isGamepad = glfw.getMethod("glfwJoystickIsGamepad", int.class);
             Method getState = glfw.getMethod("glfwGetGamepadState", int.class, stateClass);
             Method buttons = stateClass.getMethod("buttons", int.class);

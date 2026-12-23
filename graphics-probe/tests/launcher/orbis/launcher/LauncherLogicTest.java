@@ -132,12 +132,9 @@ public final class LauncherLogicTest {
         check(Files.readString(instance.resolve("options.txt")).contains("renderDistance:12\r\n")
                 && Files.readString(instance.resolve("options.txt")).contains("graphicsMode:1"), "a preset writes its values");
         screen.apply("", List.of(Input.Action.BACK));                                          // back to the quick menu
-        screen.apply("", List.of(Input.Action.RIGHT, confirm));                                // Controls
-        screen.apply("", List.of(down, down, down, down, down, down, down, Input.Action.RIGHT));  // Attack: Mouse Left -> next key
-        check(!Files.readString(instance.resolve("options.txt")).contains("key_key.attack:key.mouse.left"), "a key binding changes");
-        screen.apply("", List.of(Input.Action.ALT));                                           // Square: default
-        check(Files.readString(instance.resolve("options.txt")).contains("key_key.attack:key.mouse.left"), "a key binding goes back to its default");
-        screen.apply("", List.of(Input.Action.BACK));
+        screen.apply("", List.of(Input.Action.RIGHT, confirm));                                // Mods
+        screen.apply("", List.of(Input.Action.BACK));                                          // Mods returns to the quick menu
+        screen.apply("", List.of(Input.Action.UP));                                            // up from the middle row: stays in the grid
         screen.apply("", List.of(Input.Action.BACK));                                          // quick menu -> instances
 
         // Appearance: the third section changes the theme and remembers it.

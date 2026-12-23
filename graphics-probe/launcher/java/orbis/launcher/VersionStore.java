@@ -69,6 +69,12 @@ final class VersionStore {
         String title() {
             return "Minecraft " + minecraft + (loader == Loader.VANILLA ? "" : "  " + loader.title + " " + loaderVersion);
         }
+
+        /** The same version asked to run on a different Java (the player's choice in Instance settings). */
+        Installed withJava(int major) {
+            return new Installed(id, minecraft, loader, loaderVersion, gameProfile, bootProfile, clientJar, mainClass,
+                    assetIndex, versionType, jvmOptions, provides, major);
+        }
     }
 
     static final String MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";

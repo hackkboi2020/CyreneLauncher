@@ -35,7 +35,7 @@ import static org.lwjgl.glfw.GLFW.*;
  * results are applied on this, the GL thread.
  */
 class LauncherScreen {
-    private enum Page { INSTANCES, MODS, ACCOUNTS, SETTINGS, BROWSE, PROJECT, VERSIONS, CREATE, FILES, EDIT, LOOK, CONSOLE, QUICK, OPTIONS, CONTROLS }
+    private enum Page { INSTANCES, MODS, ACCOUNTS, SETTINGS, BROWSE, PROJECT, VERSIONS, CREATE, FILES, EDIT, LOOK, CONSOLE, QUICK, OPTIONS }
     private enum Tab { DESCRIPTION, GALLERY, VERSIONS }
     private enum Zone { ACTIONS, TABS, CONTENT }
     private enum Focus { LIST, DETAIL }
@@ -789,13 +789,11 @@ class LauncherScreen {
                 else if (page == Page.ACCOUNTS) manageAccount(event.source());
                 else if (page == Page.FILES) askDelete();
                 else if (page == Page.EDIT) deleteLine();
-                else if (page == Page.CONTROLS) setKey(KeyBindings.UNBOUND);
             }
             case ALT -> {
                 if (page == Page.EDIT) insertLine();
                 else if (page == Page.CONSOLE) { consoleErrorsOnly = !consoleErrorsOnly; loadConsole(true); }
                 else if (page == Page.FILES) { if (files != null) beginEdit(Field.FILE_NAME, event.source()); }
-                else if (page == Page.CONTROLS) setKey(null);
                 else if (page == Page.OPTIONS) resetOption();
             }
             case MENU -> {
@@ -826,7 +824,6 @@ class LauncherScreen {
             case CONSOLE -> consoleShown.size();
             case QUICK -> QUICK_ITEMS.length;
             case OPTIONS -> 1 + GameOptions.ALL.length;
-            case CONTROLS -> KeyBindings.ACTIONS.size();
             case BROWSE -> browseRows();
             case PROJECT -> 1;
         };
@@ -868,8 +865,8 @@ class LauncherScreen {
                 switch (selected) {
                     case 2 -> beginEdit(Field.JVM_ARGS, source);
                     case 3 -> beginEdit(Field.GAME_ARGS, source);
-                    case 5 -> save();
-                    case 6 -> back();
+                    case 6 -> save();
+                    case 7 -> back();
                     default -> adjust(+1);
                 }
             }
@@ -879,7 +876,6 @@ class LauncherScreen {
             }
             case FILES -> filesConfirm();
             case OPTIONS -> { if (selected == 0) applyPreset(presetChoice); else adjust(+1); }
-            case CONTROLS -> adjust(+1);
             case EDIT -> { if (text != null && selected < text.lines.size()) beginEdit(Field.FILE_LINE, source); }
             case LOOK -> {
                 if (selected == 6) { Appearance.reset(); saveLook(); setStatus("Appearance reset.", GOOD); }
@@ -917,8 +913,8 @@ class LauncherScreen {
             }
             case ACCOUNTS, LOOK, CONSOLE -> go(home, -1);
             case QUICK -> go(Page.INSTANCES, -1);
-            case OPTIONS, CONTROLS -> go(Page.QUICK, -1);
-            case MODS -> go(Page.INSTANCES, -1);
+            case OPTIONS -> go(Page.QUICK, -1);
+            case MODS -> go(home, -1);
             case FILES -> {
                 if (files != null && !files.atRoot()) { files.up(); reloadFiles(); selected = 0; scrollers[Page.FILES.ordinal()].reset(); }
                 else go(home, -1);
@@ -990,7 +986,7 @@ class LauncherScreen {
     private static final List<String> HOME_ACTIONS = List.of("Play", "Mods", "Files", "Instance settings", "New instance",
             "Clone", "Rename", "Remove", "Share crash log", "Quit");
     /** Heap, GPU memory, JVM arguments, Minecraft arguments, debug log, Save, Back. */
-    private static final int SETTINGS_ROWS = 7;
+    private static final int SETTINGS_ROWS = 8;
     private Page browseFrom = Page.MODS;
     /** The device used last; the hints name its buttons or keys. */
     private Input.Source lastInput = Input.Source.CONTROLLER;
@@ -1138,7 +1134,6 @@ class LauncherScreen {
             else changeOption(selected - 1, direction);
             return;
         }
-        if (page == Page.CONTROLS) { changeKey(direction); return; }
         if (page == Page.CONSOLE) {
             consoleSource = Math.floorMod(consoleSource + direction, CONSOLE_SOURCES.length);
             consoleFollow = true;
@@ -1159,6 +1154,7 @@ class LauncherScreen {
                 else setStatus("Heap and GPU memory together are limited to " + LauncherConfig.MAX_TOTAL_MIB + " MiB", WARN);
             }
             case 4 -> config.debugLog = !config.debugLog;
+            case 5 -> { changeJava(direction); return; }
             default -> { return; }
         }
         dirty = true;
@@ -2071,7 +2067,6 @@ class LauncherScreen {
             case CONSOLE -> drawConsole(s);
             case QUICK -> drawQuick(s);
             case OPTIONS -> drawOptions(s);
-            case CONTROLS -> drawControls(s);
             case BROWSE -> drawBrowse(s);
             case PROJECT -> drawProject(s);
             case VERSIONS -> drawVersions(s);
@@ -2322,7 +2317,7 @@ class LauncherScreen {
 
     private static int sectionOf(Page p) {
         return p == Page.ACCOUNTS ? 1 : p == Page.LOOK ? 2 : p == Page.CONSOLE ? 3
-                : p == Page.QUICK || p == Page.OPTIONS || p == Page.CONTROLS ? 4 : 0;
+                : p == Page.QUICK || p == Page.OPTIONS ? 4 : 0;
     }
 
     /** The sections as tabs between the shoulder buttons that switch them; clicking one opens it. */
@@ -2387,7 +2382,6 @@ class LauncherScreen {
             case LOOK -> "Left/Right: change   Cross: change / reset   L1/R1: section   Circle: back";
             case QUICK -> "D-pad: move   Cross: open   Circle: back";
             case OPTIONS -> "Left/Right: change   Cross: apply preset   Square: default   Circle: back";
-            case CONTROLS -> "Left/Right: pick a key   Square: default   Triangle: not set   Circle: back";
             case CONSOLE -> "Left/Right: choose log   Square: errors only   Start: refresh   Up/Down: scroll   Circle: back";
             case BROWSE -> "Cross: open   Left/Right: tabs and sort   Start: search   Circle: back";
             case PROJECT -> galleryOpen >= 0 ? "Left/Right: previous / next image   Circle: close"
@@ -3098,6 +3092,27 @@ class LauncherScreen {
         saveLook();
     }
 
+    private String javaLabel() {
+        VersionStore.Installed base = config.installedAsInstalled(config.selectedInstance());
+        return base == null ? "Built-in" : JavaChoice.label(JavaChoice.get(config.home, config.selectedInstance().id()), base.java());
+    }
+
+    private void changeJava(int direction) {
+        InstanceStore.Instance current = config.selectedInstance();
+        VersionStore.Installed base = config.installedAsInstalled(current);
+        if (base == null) {
+            setStatus("The built-in Minecraft runs on its own Java; there is nothing to choose.", WARN);
+            return;
+        }
+        int pick = JavaChoice.step(JavaChoice.get(config.home, current.id()), base.java(), direction);
+        try {
+            JavaChoice.set(config.home, current.id(), pick);
+            setStatus(pick == 0 ? "Java: Auto." : "Java " + pick + " chosen; it is downloaded when you press Play.", GOOD);
+        } catch (IOException failure) {
+            setStatus("Could not save the Java choice: " + failure.getMessage(), ERROR);
+        }
+    }
+
     private void saveLook() {
         try { Appearance.save(config.home); }
         catch (IOException failure) { setStatus("Could not save appearance: " + failure.getMessage(), ERROR); }
@@ -3220,7 +3235,7 @@ class LauncherScreen {
     private static final String[][] QUICK_ITEMS = {
             {"Resume game", "Start the selected instance again."},
             {"Game options", "Render distance, framerate and other lag fixes."},
-            {"Controls", "Change Minecraft's key bindings."},
+            {"Mods", "Turn mods on or off, or remove them."},
             {"Console", "See what the game logged."},
             {"Files", "Browse and edit the instance's files."},
             {"Instance settings", "Memory, Java and game arguments."},
@@ -3251,7 +3266,7 @@ class LauncherScreen {
         switch (item) {
             case 0 -> { play(); }
             case 1 -> { loadGameOptions(); go(Page.OPTIONS, 0); returnToQuick = true; }
-            case 2 -> { loadGameOptions(); go(Page.CONTROLS, 0); returnToQuick = true; }
+            case 2 -> { go(Page.MODS, -1); refreshMods(); setStatus("", DIM); returnToQuick = true; }
             case 3 -> {
                 consoleSource = 2;
                 consoleFollow = true;
@@ -3309,21 +3324,6 @@ class LauncherScreen {
         if (saveGameOptions()) setStatus(preset.name() + " preset applied.", GOOD);
     }
 
-    private void changeKey(int direction) {
-        if (gameOptions == null || selected >= KeyBindings.ACTIONS.size()) return;
-        KeyBindings.Action action = KeyBindings.ACTIONS.get(selected);
-        gameOptions.set(action.optionKey(), KeyBindings.step(KeyBindings.current(gameOptions, action), direction));
-        saveGameOptions();
-    }
-
-    /** Sets the selected action's key; null puts back the default. */
-    private void setKey(String key) {
-        if (gameOptions == null || selected >= KeyBindings.ACTIONS.size()) return;
-        KeyBindings.Action action = KeyBindings.ACTIONS.get(selected);
-        gameOptions.set(action.optionKey(), key == null ? action.fallback() : key);
-        saveGameOptions();
-    }
-
     private void drawQuickIcon(int item, float cx, float cy, float s, int c) {
         switch (item) {
             case 0 -> r.triangle(cx - 14 * s, cy - 26 * s, cx - 14 * s, cy + 26 * s, cx + 28 * s, cy, c);
@@ -3336,8 +3336,9 @@ class LauncherScreen {
                 }
             }
             case 2 -> {
-                r.roundRect(cx - 9 * s, cy - 30 * s, 18 * s, 60 * s, 5 * s, c);
-                r.roundRect(cx - 30 * s, cy - 9 * s, 60 * s, 18 * s, 5 * s, c);
+                r.roundRect(cx - 30 * s, cy + 2 * s, 28 * s, 28 * s, 5 * s, c);
+                r.roundRect(cx + 2 * s, cy + 2 * s, 28 * s, 28 * s, 5 * s, c);
+                r.roundRect(cx - 14 * s, cy - 30 * s, 28 * s, 28 * s, 5 * s, Motion.alpha(c, 0.75f));
             }
             case 3 -> r.text(">_", cx - 30 * s, cy - 24 * s, 5.2f * s, c);
             case 4 -> {
@@ -3444,52 +3445,6 @@ class LauncherScreen {
             r.text("Saved", px + 35 * s, py + ph - 60 * s, 2.6f * s, GOOD);
     }
 
-    private void drawControls(float s) {
-        if (gameOptions == null && gameOptionsPath == null) loadGameOptions();
-        pageTitle("Controls", config.selectedInstance().name() + "  |  Minecraft key bindings");
-        if (gameOptions == null) { r.text("options.txt could not be read.", 140 * s, 290 * s, 2.8f * s, ERROR); return; }
-        int count = items();
-        if (selected >= count) selected = count - 1;
-        float x = 120 * s, w = 880 * s, rowH = 54 * s;
-        scrollList(scrollers[Page.CONTROLS.ordinal()], count, selected, x, 270 * s, w, 10 * rowH, rowH, (i, y) -> {
-            KeyBindings.Action action = KeyBindings.ACTIONS.get(i);
-            boolean on = i == selected || hovered(x, y, w, rowH - 6 * s);
-            r.roundRect(x, y, w, rowH - 6 * s, 12 * s, fill(on, x, y));
-            if (i == selected) r.roundRect(x, y + 8 * s, 6 * s, rowH - 6 * s - 16 * s, 3 * s, ACCENT);
-            hit(x, y, w, rowH - 6 * s, () -> selected = i, Input.Action.CONFIRM);
-            r.textMiddle(action.label(), x + 30 * s, y, rowH - 6 * s, 2.6f * s, TEXT);
-            String key = KeyBindings.current(gameOptions, action);
-            boolean clash = !KeyBindings.conflicts(gameOptions, action).isEmpty();
-            String shown = "<  " + KeyBindings.friendly(key) + "  >";
-            r.textMiddle(shown, x + w - r.width(shown, 2.5f * s) - 28 * s, y, rowH - 6 * s, 2.5f * s,
-                    clash ? WARN : KeyBindings.UNBOUND.equals(key) ? DIM : ACCENT_HI);
-        });
-        float px = 1040 * s, py = 270 * s, pw = 760 * s, ph = 540 * s;
-        r.roundRect(px, py, pw, ph, 12 * s, PANEL);
-        KeyBindings.Action action = KeyBindings.ACTIONS.get(selected);
-        String key = KeyBindings.current(gameOptions, action);
-        r.text(r.fit(action.label(), pw - 70 * s, 3.5f * s), px + 35 * s, py + 30 * s, 3.5f * s, TEXT);
-        r.text("Key: " + KeyBindings.friendly(key) + "   (default " + KeyBindings.friendly(action.fallback()) + ")",
-                px + 35 * s, py + 95 * s, 2.5f * s, ACCENT_HI);
-        float ty = py + 150 * s;
-        List<KeyBindings.Action> clashes = KeyBindings.conflicts(gameOptions, action);
-        if (!clashes.isEmpty()) {
-            StringBuilder names = new StringBuilder();
-            for (KeyBindings.Action other : clashes) names.append(names.length() > 0 ? ", " : "").append(other.label());
-            for (String line : r.wrap("Also used by: " + names + ". Both will fire together.", pw - 70 * s, 2.4f * s)) {
-                r.text(line, px + 35 * s, ty, 2.4f * s, WARN);
-                ty += 30 * s;
-            }
-            ty += 12 * s;
-        }
-        for (String line : r.wrap("These are the keyboard and mouse keys Minecraft listens for. Left and Right pick a key, "
-                + "Square restores the default and Triangle clears it. How the controller reaches them is set by the "
-                + "console runtime, not here. Changes are saved to options.txt straight away.", pw - 70 * s, 2.3f * s)) {
-            r.text(line, px + 35 * s, ty, 2.3f * s, DIM);
-            ty += 30 * s;
-        }
-    }
-
     private void drawRemoveDialog(float s) {
         float x = 400 * s, y = 350 * s;
         dialog(x, y, 1120 * s, 320 * s);
@@ -3583,21 +3538,21 @@ class LauncherScreen {
         InstanceStore.Instance current = config.selectedInstance();
         pageTitle("Instance settings", current.name());
         String[] labels = {"Java heap", "GPU memory", "JVM arguments", "Minecraft arguments",
-                "Runner debug log (all instances)", "Save", "Back"};
+                "Runner debug log (all instances)", "Java version", "Save", "Back"};
         float x = 120 * s, w = 1000 * s, rowH = 72 * s, y = 250 * s;
         for (int i = 0; i < labels.length; i++) {
             boolean on = i == selected && !editor.active() && !systemKeyboardOpen;
-            float ry = y + i * rowH + (i >= 5 ? 24 * s : 0), rh = rowH - 10 * s;
-            if (i < 5) r.roundRect(x, ry, w, rh, 12 * s, PANEL);
+            float ry = y + i * rowH + (i >= 6 ? 24 * s : 0), rh = rowH - 10 * s;
+            if (i < 6) r.roundRect(x, ry, w, rh, 12 * s, PANEL);
             row(x, ry, w, rh, on);
-            r.textMiddle(labels[i], x + 34 * s, ry, rh, 2.7f * s, on || i < 5 ? TEXT : DIM);
+            r.textMiddle(labels[i], x + 34 * s, ry, rh, 2.7f * s, on || i < 6 ? TEXT : DIM);
             int index = i;
             hit(x, ry, w, rh, () -> selected = index, Input.Action.CONFIRM);
             float right = x + w - 24 * s;
-            if (i <= 1) {
+            if (i <= 1 || i == 5) {
                 // A stepper the mouse can use: minus, the value, plus.
-                String value = (i == 0 ? config.heapMib : config.arenaMib) + " MiB";
-                float b = 44 * s, by = ry + (rh - b) / 2, vw = 190 * s;
+                String value = i == 5 ? javaLabel() : (i == 0 ? config.heapMib : config.arenaMib) + " MiB";
+                float b = 44 * s, by = ry + (rh - b) / 2, vw = (i == 5 ? 280 : 190) * s;
                 float plus = right - b, minus = plus - vw - b;
                 stepButton("+", plus, by, b, () -> selected = index, Input.Action.RIGHT);
                 r.textCentered(value, minus + b, ry, vw, rh, 2.6f * s, ACCENT_HI);
@@ -3627,6 +3582,9 @@ class LauncherScreen {
                 "Extra Minecraft arguments, such as --quickPlaySingleplayer \"My World\" or --demo. "
                         + "The account, version and game folder are set by the launcher.",
                 "Writes the runner's detailed log for every instance. Useful when reporting a problem.",
+                "Which Java runs this instance. Auto uses the oldest one the game accepts; a newer one can be chosen "
+                        + "(it is downloaded when you press Play). Loaders such as NeoForge need a runtime that includes "
+                        + "every module they ask for. Saved as soon as you change it.",
                 "Keeps the memory and log settings. Arguments are kept as soon as you enter them.",
                 "Returns to the instance."};
         float px = 1160 * s, pw = 640 * s;

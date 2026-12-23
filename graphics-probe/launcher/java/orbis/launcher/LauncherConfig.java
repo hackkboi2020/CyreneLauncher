@@ -130,6 +130,14 @@ final class LauncherConfig {
 
     /** The downloaded version an instance runs, or null for the built-in 1.18.2 runtime. */
     VersionStore.Installed installed(InstanceStore.Instance instance) {
+        VersionStore.Installed version = installedAsInstalled(instance);
+        if (version == null) return null;
+        // The Java the player picked for this instance (Auto keeps what the game needs).
+        return version.withJava(JavaChoice.effective(JavaChoice.get(home, instance.id()), version.java()));
+    }
+
+    /** What the version itself needs, ignoring the player's Java choice; null for the built-in runtime. */
+    VersionStore.Installed installedAsInstalled(InstanceStore.Instance instance) {
         return instance.runtimeProfile().equals(metadata.toAbsolutePath().normalize()) ? null
                 : versions.installed(instance.runtimeProfile());
     }
